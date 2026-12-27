@@ -1,0 +1,44 @@
+name: release-preflight
+on:
+  pull_request:
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'CHANGELOG.md'
+      - '.github/workflows/release-preflight.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm audit
+      - name: Build and inspect publishable package
+        run: |
+          set -euo pipefail
+          npm run build
+          npm pack --dry-run --ignore-scripts --json > "$RUNNER_TEMP/pack.json"
+          node --input-type=module - "$RUNNER_TEMP/pack.json" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const [pack] = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          assert.equal(pack.version, manifest.version);
+          const names = pack.files.map(f => f.path);
+          const required = ['package.json','README.md','CITATION.cff','SUPPORT.md','LICENSE','CHANGELOG.md'];
+          for (const name of required) assert.ok(names.includes(name), 'missing ' + name);
+          for (const prefix of ['dist/','docs/']) assert.ok(names.some(n => n.startsWith(prefix)), 'missing ' + prefix);
+          for (const name of names) {
+            assert.ok(required.includes(name) || name.startsWith('dist/') || name.startsWith('docs/'), 'unexpected package file: ' + name);
+          }
+          console.log(JSON.stringify({version:pack.version,files:names.length,packedBytes:pack.size,unpackedBytes:pack.unpackedSize,manifest:required},null,2));
+          NODE
