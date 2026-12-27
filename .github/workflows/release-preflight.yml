@@ -42,22 +42,18 @@ jobs:
           }
           console.log(JSON.stringify({version:pack.version,files:names.length,packedBytes:pack.size,unpackedBytes:pack.unpackedSize,manifest:required},null,2));
           NODE
-      - name: Diagnose safe dependency remediation when audit fails
+      - name: Resolve remaining native-build tool audit finding in disposable CI
         if: failure()
         run: |
           set -euo pipefail
-          echo "=== current compatible package metadata ==="
-          npm view ws@8 version --json | tail -n 15
-          npm view cmake-js@8 version dependencies --json | tail -n 100
-          npm pkg set 'dependencies.ws=^8.23.0'
-          npm update ws semver tar cmake-js --package-lock-only --ignore-scripts --no-audit
-          # No force: do not major-upgrade the Worker test harness.
-          if npm audit fix --package-lock-only --ignore-scripts; then
-            echo "Compatible audit fix succeeded"
-          else
-            echo "Compatible audit fix still reports findings; inspecting resolved versions"
-          fi
-          npm audit --json > "$RUNNER_TEMP/remediation-audit.json" || true
-          cat "$RUNNER_TEMP/remediation-audit.json"
-          echo "=== candidate manifest and lockfile delta (not committed) ==="
+          # cmake-js is a dev-only transitive dependency of the native QUIC
+          # provider. Its latest compatible release still pins tar 7.
+          # Test a targeted override, not a global or forced SDK upgrade.
+          npm pkg set 'overrides.cmake-js.tar=^8.0.2'
+          npm install --package-lock-only --ignore-scripts --no-audit
+          echo "=== candidate native-build dependency delta (not committed) ==="
           git diff -- package.json package-lock.json
+          npm audit
+          npm ci
+          npm run check
+          npm run test:native
