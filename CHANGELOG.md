@@ -7,6 +7,8 @@
 - Add `planFixedTicks`: pure fixed-step planning with independent limits for callback work and retained debt,
   fractional time preservation and explicit dropped-tick/time accounting. Existing `FixedStepper` behavior is unchanged.
 - Add regression tests for pacing feedback, tick boundaries, stall recovery and overload accounting.
+- Raise the WebSocket dependency floor to the patched 8.23 series and remediate audit findings in transitive development
+  dependencies (`semver`, `cmake-js`'s archive extractor). No Miniflare major upgrade.
 - No wire change: generation 5 is unchanged, and the new APIs are additive.
 
 ## 3.2.0 (2026-11-12)

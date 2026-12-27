@@ -15,8 +15,12 @@ Two downstream real-time game migration trials passed their focused network regr
 prediction/packet-size measurements were unchanged. These are focused runner tests, not production deployment
 or real-device/load acceptance. No local execution environment was available; validation ran in hosted CI.
 
-The final 3.3.0 version-only candidate must also pass the networking gates and release preflight
-(audit and package contents) before tagging. No 60-minute soak or actual-game device/render performance
+The initial release preflight found four dependency audit findings. Non-forced registry resolution updated `ws`
+(to 8.23.4), `semver` (7.8.6), and `cmake-js` (8.0.1). A scoped development-only `cmake-js` override resolved
+`tar` to 8.2.2. The [disposable remediation trial](https://github.com/studiokimeiga/twinwire/actions/runs/52153875457)
+reported zero vulnerabilities, passed `npm ci`, `npm run check` and `npm run test:native` for this candidate.
+The final 3.3.0 dependency candidate must also pass the networking gates and release preflight (audit, archive
+API smoke and package contents) before tagging. No 60-minute soak or actual-game device/render performance
 benchmark was made for this release. The game-specific release checklist still applies.
 
 ## Validation status: 3.2.0 (2026-11-12)

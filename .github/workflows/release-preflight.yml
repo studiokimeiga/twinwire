@@ -22,6 +22,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit
+      - name: Verify native build tool archive API
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          const require = createRequire(import.meta.url);
+          // Resolve tar exactly as cmake-js's CommonJS downloader resolves it.
+          const tar = createRequire(require.resolve('cmake-js'))('tar');
+          assert.equal(typeof tar.extract, 'function');
+          const dir = mkdtempSync(join(tmpdir(), 'twinwire-tar-'));
+          try {
+            mkdirSync(join(dir, 'headers'));
+            mkdirSync(join(dir, 'out'));
+            writeFileSync(join(dir, 'headers', 'test.h'), 'archive smoke');
+            const file = join(dir, 'headers.tgz');
+            await tar.create({ cwd: dir, file, gzip: true }, ['headers/test.h']);
+            await tar.extract({ cwd: join(dir, 'out'), file, strip: 1 });
+            assert.equal(readFileSync(join(dir, 'out', 'test.h'), 'utf8'), 'archive smoke');
+          } finally { rmSync(dir, { recursive: true, force: true }); }
+          NODE
       - name: Build and inspect publishable package
         run: |
           set -euo pipefail
@@ -42,18 +65,3 @@ jobs:
           }
           console.log(JSON.stringify({version:pack.version,files:names.length,packedBytes:pack.size,unpackedBytes:pack.unpackedSize,manifest:required},null,2));
           NODE
-      - name: Resolve remaining native-build tool audit finding in disposable CI
-        if: failure()
-        run: |
-          set -euo pipefail
-          # cmake-js is a dev-only transitive dependency of the native QUIC
-          # provider. Its latest compatible release still pins tar 7.
-          # Test a targeted override, not a global or forced SDK upgrade.
-          npm pkg set 'overrides.cmake-js.tar=^8.0.2'
-          npm install --package-lock-only --ignore-scripts --no-audit
-          echo "=== candidate native-build dependency delta (not committed) ==="
-          git diff -- package.json package-lock.json
-          npm audit
-          npm ci
-          npm run check
-          npm run test:native
