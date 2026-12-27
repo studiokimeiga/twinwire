@@ -14,6 +14,25 @@ most 5% of the elapsed time. `serverTime(localTime)` never goes backwards. `sync
 step, at most `maxCatchUp` times per call, and returns how many ran. Time it couldn't catch up is dropped and counted
 (`droppedMs`, `overruns`) instead of spiralling. `tick`, `dtMs`, and `alpha` (how far into the next step, for drawing).
 
+
+**`CommandPacer(hz, options?)`** adjusts command production from fresh receiver queue-depth feedback. Options:
+`targetDepth` (2 commands), `gain` (0.025 fractional interval adjustment per command of error),
+`maxIntervalAdjustment` (0.08 of nominal interval), `smoothing` (0.25 of the remaining difference per sample).
+Call `observe(depth)` once per new sample and use its return value or `intervalMs` for the next command interval.
+`baseIntervalMs` is the nominal interval; `reset()` restores it on a new session. A shallow queue shortens
+the interval and a deep queue lengthens it. This is feedback pacing, not a change to fixed simulation steps
+or permission to process excess input. The game owns queue measurement, duplicate/stale feedback rejection,
+and server-side validation.
+
+**`planFixedTicks({ accumulatorMs, elapsedMs, dtMs, maxCatchUp, maxDebtTicks = 0 })`** is a pure scheduler for
+custom event loops. It returns `{ ticks, accumulatorMs, droppedTicks, droppedMs }`. Execute only `ticks`
+fixed steps, carry the returned accumulator into the next call, and record dropped time.
+`maxCatchUp` caps work per call; `maxDebtTicks` caps the full ticks retained *after* that batch (the
+fractional remainder is retained regardless). Use it to recover brief stalls over several callbacks without
+unbounded catch-up. All time quantities are in milliseconds; provide monotonic, nonnegative elapsed time.
+Tick boundaries allow a rounding tolerance of one trillionth of a tick. Invalid inputs throw.
+The existing `FixedStepper` behavior is unchanged.
+
 **`PROFILES`**: starting rates for `social`, `action`, `strategy` and `turnBased` games, and `fps64` / `fps128` for
 shooters that send a snapshot every tick (`simulationHz`, `sendHz`, `bytesPerSecond`, `interpolationMinMs`).
 
