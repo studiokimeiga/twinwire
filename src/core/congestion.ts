@@ -1,5 +1,14 @@
-/** How often a path is marked while states use it. */
+/** How often a path is marked while a queue is suspected or limits what is sent, and at most in any case. */
 const MARK_INTERVAL_MS = 100;
+/** How often otherwise. Marks and echoes are messages like any other, and most paths never have a queue: marking every
+ * path every 100 ms cost 15 to 30% more CPU at 50 players and 20 Hz. */
+const CALM_INTERVAL_MS = 250;
+/** Fewer bytes than this since the last mark (a player's inputs) make no queue worth measuring: marked half as often. */
+const FEW_BYTES = 1024;
+/** This many are marked sooner. It bounds what is out unmeasured when a link suddenly slows down. */
+const MANY_BYTES = 4096;
+/** A path is calm again once no mark has been late for this long. */
+const CALM_AFTER_MS = 5_000;
 /** While states wait for a mark to return, how often another is tried: its echo may be what was dropped. */
 const REMARK_INTERVAL_MS = 500;
 /** The delivery rate is measured over at least this long, when there is that much history. */
@@ -27,6 +36,8 @@ export class PathWindow {
   private marks: { n: number; at: number; bytes: number; rebase: boolean }[] = [];
   private echoes: { at: number; bytes: number }[] = [];
   private lastMark = -Infinity;
+  /** The bytes sent when the last mark was. */
+  private markedAt = 0;
   /** A state was sent or refused since the last mark. Marks and echoes alone never cause another. */
   private wanted = false;
   /** Round trip without our own queue: the lowest seen, and raised only by a mark that followed an emptied path. */
@@ -34,6 +45,7 @@ export class PathWindow {
   private window = Infinity;
   private limited = false;
   private late = 0;
+  private lastLate = -Infinity;
   /** While the emptied path is measured: the round trip when it was late, and the window to go back to if that wasn't us. */
   private suspect: { rtt: number; window: number } | null = null;
   /** Emptying the path: 'mark' until its last byte is marked, then that mark's number, then 'measure' once it is back. */
@@ -60,19 +72,29 @@ export class PathWindow {
     if (this.sent - this.confirmed < this.window) return true;
     this.limited = true; return false;
   }
+  /** Mark the path once although no state uses it yet. Should the path that has them fail because the link is full, this
+   * one's own round trip can't be learned any more. */
+  prepare(): void { if (this.base === Infinity) this.wanted = true; }
+  /** States move here from a path that failed. It was most likely the same slow link, so its limit still holds. */
+  inherit(from: PathWindow): void { this.window = Math.min(this.window, from.window); }
   /** Whether the path should be marked now. */
   due(now: number): boolean {
     if (this.targetMs === Infinity) return false;
     if (this.drain === 'mark' || this.drain === 'measure') return true;
     if (!this.wanted) return false;
     const since = now - this.lastMark, last = this.marks[this.marks.length - 1];
-    return since >= (this.lossy || !last || this.stateEnd > last.bytes ? MARK_INTERVAL_MS : REMARK_INTERVAL_MS);
+    if (!this.lossy && last && this.stateEnd <= last.bytes) return since >= REMARK_INTERVAL_MS;
+    if (since < MARK_INTERVAL_MS) return false;
+    const oldest = this.marks[0], bytes = this.sent - this.markedAt;
+    if (this.base === Infinity || this.limited || this.queueMs > this.targetMs / 2 || now - this.lastLate < CALM_AFTER_MS ||
+        (oldest && now - oldest.at > this.base + MARK_INTERVAL_MS) || bytes >= MANY_BYTES) return true;
+    return since >= (bytes < FEW_BYTES ? 2 * CALM_INTERVAL_MS : CALM_INTERVAL_MS);
   }
   /** Mark `n` was sent, behind everything added so far. */
   mark(n: number, now: number): void {
     this.marks.push({ n, at: now, bytes: this.sent, rebase: this.drain === 'measure' });
     if (this.marks.length > 64) this.marks.shift();
-    this.lastMark = now; this.wanted = false;
+    this.lastMark = now; this.markedAt = this.sent; this.wanted = false;
     if (this.drain === 'mark') this.drain = n; else if (this.drain === 'measure') this.drain = null;
   }
   /** Mark `n` came back. Returns its round trip, or null when it isn't outstanding. */
@@ -89,6 +111,7 @@ export class PathWindow {
     }
     if (rebase || rtt < this.base) this.base = rtt;
     const queue = this.queueMs = rtt - this.base;
+    if (queue > this.targetMs) this.lastLate = now;
     this.echoes.push({ at: now, bytes: mark.bytes });
     while (this.echoes.length > 2 && now - this.echoes[1]!.at >= RATE_SPAN_MS) this.echoes.shift();
     if (this.drain !== null) {

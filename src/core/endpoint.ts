@@ -235,7 +235,7 @@ export class Endpoint {
   dropDatagram(notify = true, via?: FastTransport): void {
     for (const kind of via ? [via] : [...this.paths.keys()]) {
       const path = this.paths.get(kind); if (!path) continue;
-      this.paths.delete(kind);
+      this.paths.delete(kind); this.wire.inherit(path.window);
       try { path.link.close(); } catch { /* already closed */ }
       if (notify) this.onFastDown(kind);
     }
@@ -304,6 +304,7 @@ export class Endpoint {
         if (rtt === null || rtt > this.probeTimeout) return;
         if (via === this.selected) this.stats.queueMs = path.window.queueMs;
         path.proofAt = this.now(); path.rttMs = path.proven ? path.rttMs + .25 * (rtt - path.rttMs) : rtt;
+        if (!path.proven) this.wire.prepare();
         path.proven = true; void this.fastTransport; return;
       }
       case FrameKind.events: return this.receiveDatagramEvents(f);

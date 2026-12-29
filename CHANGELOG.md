@@ -6,8 +6,9 @@
   the kernel, SCTP and routers have queued, so latest-wins never applied: snapshots kept piling up in order (4 s behind
   after 15 s at 96 kbit/s, and growing). The endpoint now measures that queue on each path and, while it stands above
   `maxQueueMs` (new endpoint option, default 100), keeps states back where newer ones replace them. Events are never
-  held. Costs about 10 small messages a second in each direction while states flow; `stats.queueMs` shows the measured
-  delay and `stats.congested` counts held sends. Set `maxQueueMs: Infinity` for the old behavior.
+  held. Costs 2 to 4 small messages a second in each direction on a healthy connection, up to 10 on a busy or slow one,
+  each answered by another. `stats.queueMs` shows the measured delay and `stats.congested` counts held sends. Set
+  `maxQueueMs: Infinity` for the old behavior.
 - Fix a player losing their session when a stalled network delivered its backlog at once and exceeded `rateLimit`. The
   first three overruns in a minute now close the connection with 1013 instead of 1008, so clients (already deployed 3.x
   ones too) resume and replay what wasn't acknowledged. A session that keeps exceeding the limit still ends with `rate`.

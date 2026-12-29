@@ -106,7 +106,9 @@ test('nothing is held without an echo to measure by, or with maxQueueMs: Infinit
   for (const maxQueueMs of [0, -1, NaN]) assert.throws(() => new Endpoint({ maxQueueMs }), RangeError);
 });
 test('marks are few, and stop with the states', () => {
-  const busy = play({ seconds: 5 }); assert.ok(busy.sent.marks > 20 && busy.sent.marks <= 50, `${busy.sent.marks} marks in 5 s`);
+  const busy = play({ seconds: 5 }); assert.ok(busy.sent.marks >= 10 && busy.sent.marks <= 22, `${busy.sent.marks} marks in 5 s`);
+  const inputs = play({ seconds: 5, bytes: 20 }); assert.ok(inputs.sent.marks <= 12, `${inputs.sent.marks} marks for 5 s of small inputs`);
+  const slow = play({ seconds: 5, rate: () => 12 }); assert.ok(slow.sent.marks > 25, `a slow link is measured closely: ${slow.sent.marks} marks`);
   const idle = play({ seconds: 20, stopAt: 1000 }); assert.ok(idle.sent.marks <= 11, `${idle.sent.marks} marks for one second of states`);
 });
 test('an echo that never came back does not stop the states for good', () => {

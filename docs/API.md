@@ -234,7 +234,7 @@ await server.listen();
 | `endpoint` | | Endpoint options for every session (below). |
 | `path` | `/connect` | The WebSocket path. |
 | `heartbeatTimeoutMs` / `handshakeTimeoutMs` | 15 000 / 5 000 | Drop a connection that goes silent, or that doesn't finish its hello in time. |
-| `probeMs` | 2 000 | How often the server probes each session's round trip (`session.rttMs`); 0 turns probes off. The Worker host takes the same option. |
+| `probeMs` | 2 000 | How often the server probes each session's round trip (`session.rttMs`); 0 turns probes off (measuring the state queue is separate: `endpoint.maxQueueMs`). The Worker host takes the same option. |
 | `http` | 404 | `(req, res)` for every other HTTP request (`/health`, your pages). |
 | `onError`, `onSession`, `onDisconnect`, `onExpire` | | Callbacks, also settable as properties. |
 
