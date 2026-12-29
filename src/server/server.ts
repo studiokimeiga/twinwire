@@ -61,6 +61,12 @@ function longestWaiting(records: Iterable<SessionRecord>): SessionRecord | undef
   for (const r of records) if (!r.session.connected && !r.pending && (!best || r.session.disconnectedAt < best.session.disconnectedAt)) best = r;
   return best;
 }
+/** The value, or an error once `ms` have passed. (Its own later outcome is then ignored.) */
+function within<T>(value: T | Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} took longer than ${Math.round(ms)} ms`)), ms); });
+  return Promise.race([Promise.resolve(value), late]).finally(() => clearTimeout(timer));
+}
 interface Connection {
   ws: Ws; ip: string; started: number; lastSeen: number; authenticating: boolean;
   record?: SessionRecord; epoch: number; rtc?: RtcPeer; attempt: number; rtcStarted: number;
@@ -147,7 +153,7 @@ export class GameServer {
       // A takeover clears the old record before its sender receives the close. Retired frames cannot start another hello.
       if (!this.connections.has(c) || (c.epoch > 0 && !c.record) || c.record && c.record.connection !== c) return;
       const now = performance.now(); c.lastSeen = now;
-      if (!c.messages.take(1, now) || !c.bytes.take(raw.byteLength, now)) { this.stats.rateLimited++; ws.close(1008, 'rate'); return; }
+      if (!c.messages.take(1, now) || !c.bytes.take(raw.byteLength, now)) { this.overRate(c, now); return; }
       try {
         if (binary) {
           if (!c.record || raw.length > this.maxFrame) throw new Error('Unexpected binary frame');
@@ -160,6 +166,10 @@ export class GameServer {
         }
       } catch (error) { this.stats.protocolErrors++; this.report(error); ws.close(1002, 'protocol'); }
     });
+  }
+  private overRate(c: Connection, now: number): void {
+    if (c.ws.readyState !== 1) return;   // already closing: the rest of the same burst is not another offence
+    this.stats.rateLimited++; c.ws.close(c.record ? c.record.session.overRate(now) : 1008, 'rate');
   }
   private async hello(c: Connection, m: Record<string, unknown>): Promise<void> {
     if (c.record || c.authenticating || m.v !== VERSION || typeof m.room !== 'string' ||
@@ -207,7 +217,10 @@ export class GameServer {
     const s = record.session;
     let ice: IceServer[] = [];
     try {
-      const v = typeof this.options.iceServers === 'function' ? await this.options.iceServers(s) : this.options.iceServers ?? [];
+      // Optional help for one transport must not cost the player the game: a lookup that hangs is given up on well before
+      // the handshake is, and the session starts without it.
+      const wait = Math.min(2000, (c.started + (this.options.handshakeTimeoutMs ?? 5000) - performance.now()) / 2);
+      const v = typeof this.options.iceServers === 'function' ? await within(this.options.iceServers(s), wait, 'iceServers') : this.options.iceServers ?? [];
       if (validIceServers(v)) ice = v; else this.report(new Error('Invalid iceServers ignored'));
     } catch (e) { this.report(e); }
     if (!this.connections.has(c) || c.ws.readyState !== 1 || this.shuttingDown) {
@@ -228,7 +241,7 @@ export class GameServer {
     s.endpoint.attach(c.epoch, {
       get open() { return socket.readyState === 1; }, get bufferedAmount() { return socket.bufferedAmount; },
       send(data) { if (socket.readyState !== 1) return false; socket.send(data); return true; }, close() { socket.close(); },
-    }, base);
+    }, base, 'probe');
     s.endpoint.onFastDown = via => via === 'wt' ? this.stopWt(c, true) : this.stopRtc(c, true);
     const wt = this.offerWt(c);
     s.endpoint.sendControl({ t: 'welcome', v: VERSION, e: c.epoch, b: base, id: s.id, token: record.token, resumed, r: s.endpoint.events.received, a: s.endpoint.events.acknowledged, rtc: !!this.options.rtc, ice: ice as unknown as Json,
@@ -261,7 +274,7 @@ export class GameServer {
           data: data => {
             if (!current()) return;
             const now = performance.now();
-            if (!c.messages.take(1, now) || !c.bytes.take(data.length, now)) { this.stats.rateLimited++; c.ws.close(1008, 'rate'); return; }
+            if (!c.messages.take(1, now) || !c.bytes.take(data.length, now)) { this.overRate(c, now); return; }
             try { endpoint.receiveBinary(data, 'rtc'); } catch (error) { this.report(error); c.ws.close(1002, 'protocol'); }
           },
           closed: () => { if (current()) this.stopRtc(c, true); },
@@ -300,7 +313,7 @@ export class GameServer {
       data: bytes => {
         if (!current() || !c.wtClose) return;
         const now = performance.now();
-        if (!c.messages.take(1, now) || !c.bytes.take(bytes.length, now)) { this.stats.rateLimited++; c.ws.close(1008, 'rate'); return; }
+        if (!c.messages.take(1, now) || !c.bytes.take(bytes.length, now)) { this.overRate(c, now); return; }
         try { endpoint.receiveBinary(bytes, 'wt'); } catch { this.stopWt(c, true); }
       },
       closed: () => { if (current()) this.stopWt(c, true); },

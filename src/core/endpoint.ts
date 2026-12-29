@@ -1,4 +1,5 @@
 import { TrafficBudget } from './budget.js';
+import { PathWindow } from './congestion.js';
 import type { StateTrace, TraceSink } from './diagnostics.js';
 import { EventRejected, ReliableEvents, type ReliableOptions } from './reliable.js';
 import {
@@ -18,8 +19,12 @@ export interface DatagramLink {
 export type FastTransport = 'rtc' | 'wt';
 interface FastPath {
   link: DatagramLink; attachedAt: number; lastProbe: number; proofAt: number; proven: boolean; rttMs: number;
-  probes: Map<number, number>;
+  window: PathWindow;
 }
+/** A control message the peer answers at once with the same number: a client's `ping` (`pong`), a server's `probe` (`probe-ack`). */
+export type EchoKind = 'ping' | 'probe';
+/** Marks are numbered apart from clock pings and round-trip probes, which use the same messages. */
+const FIRST_MARK = 0x80000000;
 /** `late`: older than the newest state seen on its stream but not seen before (only with `lateStates: 'deliver'`). */
 export interface StateMessage { stream: number; seq: number; time: number; data: Uint8Array; via: 'ws' | FastTransport; late?: boolean }
 /** Simulated network trouble on this endpoint's outgoing traffic (tests and tuning). lagMs is one way.
@@ -40,6 +45,9 @@ export interface EndpointOptions {
   pathSwitchHoldMs?: number;
   pathSwitchMarginMs?: number;
   now?: () => number; bytesPerSecond?: number; burstBytes?: number; maxBufferedBytes?: number;
+  /** How long states may queue in the network, beyond the path's own round trip, before new ones wait here and replace
+   * each other instead (default 100 ms). `bufferedAmount` can't see that queue. Infinity turns the check off. */
+  maxQueueMs?: number;
   maxStreams?: number; probeIntervalMs?: number; probeTimeoutMs?: number;
   /** Largest state payload accepted (default 64 KiB, at most 256 KiB). */
   maxStateBytes?: number;
@@ -61,7 +69,9 @@ export class Endpoint {
   readonly stats = { bytesSent: 0, bytesReceived: 0, statesSent: 0, statesReceived: 0,
     stale: 0, expired: 0, coalesced: 0, congested: 0, invalid: 0, fastTransitions: 0, datagramRttMs: 0,
     eventsViaDatagram: 0, datagramEventFrames: 0, stateAcksSent: 0, stateAcksReceived: 0, impairedDrops: 0,
-    impairedStalls: 0, eventsRejected: 0, eventsDropped: 0, callbackErrors: 0, traceErrors: 0 };
+    impairedStalls: 0, eventsRejected: 0, eventsDropped: 0, callbackErrors: 0, traceErrors: 0,
+    /** Time the last measured message spent queued in the network on the path states use. */
+    queueMs: 0 };
   /** Return false (or throw) when the state can't be used, for example a delta whose base you don't have: a state sent
    * with `ack: true` is acknowledged only when this accepts it. Returning nothing accepts. */
   onState: (state: StateMessage) => boolean | void = () => {};
@@ -103,6 +113,11 @@ export class Endpoint {
   private lastStateAt = -Infinity;
   private lastStateBytes = 0;
   private highWater: number;
+  private maxQueueMs: number;
+  /** The WebSocket's window, and how to mark it. Without an echo (a bare Endpoint) it is never measured, so never held. */
+  private wire: PathWindow;
+  private echo?: EchoKind;
+  private markSeq = 0;
   private maxStreams: number;
   private probeInterval: number;
   private probeTimeout: number;
@@ -122,6 +137,7 @@ export class Endpoint {
     const rate = o.bytesPerSecond ?? 32 * 1024;
     this.budget = new TrafficBudget(rate, o.burstBytes ?? Math.max(rate / 2, 16 * 1024), o.stateBudgetShare ?? .5, this.now());
     this.highWater = o.maxBufferedBytes ?? 64 * 1024; this.maxStreams = o.maxStreams ?? 1024;
+    this.maxQueueMs = o.maxQueueMs ?? 100; this.wire = new PathWindow(this.maxQueueMs);
     this.probeInterval = o.probeIntervalMs ?? 250; this.probeTimeout = o.probeTimeoutMs ?? 1500;
     this.maxStateBytes = o.maxStateBytes ?? DEFAULT_STATE_BYTES;
     this.datagramStateBytes = o.datagramStateBytes ?? 8 * 1024;
@@ -130,7 +146,7 @@ export class Endpoint {
     this.events = new ReliableEvents(o.events);
     this.events.onRejected = error => this.eventRejected(error);
     this.events.onDropped = (seq, attempts, error) => this.eventDropped(seq, attempts, error);
-    if (!(this.highWater > 0) || !isUint(this.maxStreams, 65536) || this.maxStreams < 1 ||
+    if (!(this.highWater > 0) || !(this.maxQueueMs > 0) || !isUint(this.maxStreams, 65536) || this.maxStreams < 1 ||
         !(this.probeInterval >= 10) || !(this.probeTimeout >= this.probeInterval * 2) ||
         !isUint(this.maxStateBytes, MAX_STATE_BYTES) || this.maxStateBytes < 1 ||
         !isUint(this.datagramStateBytes, MAX_STATE_BYTES) || !(this.stateAckInterval >= 0)) throw new RangeError('Invalid endpoint limits');
@@ -194,12 +210,14 @@ export class Endpoint {
   /** Apply the peer's event counters from a resumed welcome; call before `attach`. Returns how many inbound events are gone for good. */
   resumeEvents(peerReceived: number, peerAcknowledged: number): number {
     const before = this.events.acknowledged, missed = this.events.realign(peerReceived, peerAcknowledged);
-    if (this.events.acknowledged > before) this.onEventAck(this.events.acknowledged);
+    if (this.events.acknowledged > before) this.eventAcked(this.events.acknowledged);
     return missed;
   }
-  attach(epoch: number, reliable: ReliableLink, timeBase = 0): void {
+  /** `echo`: the control message this side's peer answers at once, used to measure queueing on the WebSocket. */
+  attach(epoch: number, reliable: ReliableLink, timeBase = 0, echo?: EchoKind): void {
     if (!isUint(epoch, 0xffff) || !epoch || !Number.isFinite(timeBase)) throw new Error('Invalid epoch');
     this.detach(); this.epoch = epoch; this.timeBase = timeBase; this.reliable = this.impairReliable(reliable);
+    this.echo = echo; this.wire = new PathWindow(this.maxQueueMs); this.stats.queueMs = 0;
     this.ackDue = this.events.received > 0; this.lastEventSent = this.events.acknowledged; this.datagramAcked = 0;
     this.sequence.clear(); this.received.clear(); this.seen.clear(); this.acksOut.clear(); this.acksIn.clear();
     for (const e of this.events.entries()) { e.datagramAt = -Infinity; e.datagramTries = 0; }
@@ -212,7 +230,7 @@ export class Endpoint {
         (!Number.isSafeInteger(link.maxMessageBytes) || link.maxMessageBytes < 1024)) throw new RangeError('Invalid datagram capabilities');
     this.dropDatagram(false, via);
     this.paths.set(via, { link: this.impairDatagram(link), attachedAt: this.now(), lastProbe: -Infinity,
-      proofAt: -Infinity, proven: false, rttMs: 0, probes: new Map() });
+      proofAt: -Infinity, proven: false, rttMs: 0, window: new PathWindow(this.maxQueueMs, true) });
   }
   dropDatagram(notify = true, via?: FastTransport): void {
     for (const kind of via ? [via] : [...this.paths.keys()]) {
@@ -227,7 +245,8 @@ export class Endpoint {
     const data = stringify(m), ws = this.reliable;
     if (!ws?.open || ws.bufferedAmount > this.highWater) return false;
     try { if (!ws.send(data)) return false; } catch { return false; }
-    this.stats.bytesSent += utf8Length(data); return true;
+    const bytes = utf8Length(data);
+    this.stats.bytesSent += bytes; this.wire.add(bytes); return true;
   }
   sendEvent(data: JsonInput): number { const seq = this.events.push(data); this.flush(); return seq; }
   /** Retains only the newest unsent payload per stream. Returns the state's seq (0 when offline).
@@ -260,7 +279,11 @@ export class Endpoint {
     }
     if (m.t === 'ack') {
       if (typeof m.s !== 'number') throw new Error('Invalid acknowledgement');
-      if (this.events.ack(m.s)) this.onEventAck(m.s); return true;
+      if (this.events.ack(m.s)) this.eventAcked(m.s); return true;
+    }
+    if ((m.t === 'pong' || m.t === 'probe-ack') && isUint(m.n) && m.n >= FIRST_MARK) {
+      if (this.wire.echoed(m.n, this.now()) !== null && !this.fastActive) this.stats.queueMs = this.wire.queueMs;
+      return true;
     }
     return false;
   }
@@ -277,11 +300,9 @@ export class Endpoint {
       case FrameKind.reply: {
         if (via === 'ws') return;
         const path = this.paths.get(via)!;
-        const sent = path.probes.get(f.seq);
-        if (sent === undefined) return;   // (matched by seq; the time is ours, kept here)
-        path.probes.delete(f.seq);
-        const rtt = this.now() - sent;
-        if (rtt < 0 || rtt > this.probeTimeout) return;
+        const rtt = path.window.echoed(f.seq, this.now());   // (matched by seq; the time is ours, kept there)
+        if (rtt === null || rtt > this.probeTimeout) return;
+        if (via === this.selected) this.stats.queueMs = path.window.queueMs;
         path.proofAt = this.now(); path.rttMs = path.proven ? path.rttMs + .25 * (rtt - path.rttMs) : rtt;
         path.proven = true; void this.fastTransport; return;
       }
@@ -316,6 +337,7 @@ export class Endpoint {
     this.stats.callbackErrors++;
     try { this.onCallbackError(e); } catch { /* a diagnostics callback must not break delivery */ }
   }
+  private eventAcked(seq: number): void { try { this.onEventAck(seq); } catch (e) { this.callbackError(e); } }
   private eventRejected(error: unknown): void {
     this.stats.eventsRejected++; this.eventRetryAt = this.now() + 100; this.callbackError(error);
   }
@@ -324,7 +346,7 @@ export class Endpoint {
     this.callbackError(new Error(`Event ${seq} dropped after ${attempts} rejected attempt(s): ${error instanceof Error ? error.message : String(error)}`));
   }
   private receiveDatagramEvents(f: Frame): void {
-    if (f.seq <= this.events.sentThrough && this.events.ack(f.seq)) this.onEventAck(f.seq);
+    if (f.seq <= this.events.sentThrough && this.events.ack(f.seq)) this.eventAcked(f.seq);
     if (!f.payload.length) return;
     let list: unknown;
     try { list = JSON.parse(fromUtf8(f.payload)); } catch { this.stats.invalid++; return; }
@@ -357,23 +379,42 @@ export class Endpoint {
       try { this.onStateAck(stream, seq); } catch (e) { this.callbackError(e); }
     }
   }
-  private sendFast(b: Uint8Array, via = this.fastTransport): boolean {
+  private sendFast(b: Uint8Array, via = this.fastTransport, state = false): boolean {
     const d = via && this.paths.get(via)?.link;
     if (!d || !d.open || d.bufferedAmount > this.highWater || b.length > (d.maxMessageBytes ?? Infinity)) return false;
     try { if (!d.send(b)) return false; } catch { return false; }
-    this.stats.bytesSent += b.length; return true;
+    this.stats.bytesSent += b.length; this.paths.get(via)!.window.add(b.length, state); return true;
   }
-  /** Binary on the datagram path when it is proven, else the WebSocket. */
-  private sendBinary(b: Uint8Array, preferFast: boolean): StateMessage['via'] | null {
+  /** Binary on the datagram path when it is proven, else the WebSocket. A `state` stays here while the path it belongs
+   * on has a standing queue: spilling onto the other one would only fill the same slow link twice. */
+  private sendBinary(b: Uint8Array, preferFast: boolean, state = false): StateMessage['via'] | null {
     const ws = this.reliable;
     const via = this.fastTransport;
-    if (preferFast && via && this.sendFast(b, via)) return via;
+    if (state) {
+      const fits = (v: FastTransport) => this.datagramProven(v) && b.length <= (this.paths.get(v)!.link.maxMessageBytes ?? Infinity);
+      const on = !preferFast || !via ? undefined : fits(via) ? via : (['wt', 'rtc'] as const).find(v => v !== via && fits(v));
+      if (!(on ? this.paths.get(on)!.window : this.wire).room(this.now())) return null;
+    }
+    if (preferFast && via && this.sendFast(b, via, state)) return via;
     // RTC may fit a larger message than a QUIC datagram. Keep that useful path before falling back to TCP.
     const other = via === 'wt' ? 'rtc' : 'wt';
-    if (preferFast && this.datagramProven(other) && this.sendFast(b, other)) return other;
+    if (preferFast && this.datagramProven(other) && this.sendFast(b, other, state)) return other;
     if (!ws?.open || ws.bufferedAmount > this.highWater) return null;
     try { if (!ws.send(b)) return null; } catch { return null; }
-    this.stats.bytesSent += b.length; return 'ws';
+    this.stats.bytesSent += b.length; this.wire.add(b.length, state); return 'ws';
+  }
+  /** Send something the peer echoes, to learn when everything before it has arrived and how long it queued. */
+  private mark(now: number, via?: FastTransport): void {
+    const path = via && this.paths.get(via);
+    if (path) {
+      const seq = this.probeSeq = (this.probeSeq + 1) >>> 0;
+      path.lastProbe = now;
+      this.sendFast(encodeFrame({ kind: FrameKind.probe, epoch: this.epoch, stream: 0, seq, time: this.timeBase, payload: new Uint8Array() }, this.timeBase), via);
+      path.window.mark(seq, now);
+    } else if (this.echo) {
+      const n = FIRST_MARK + (this.markSeq = (this.markSeq + 1) % FIRST_MARK);
+      if (this.sendControl({ t: this.echo, e: this.epoch, n })) this.wire.mark(n, now);
+    }
   }
   pump(): void {
     const now = this.now();
@@ -387,13 +428,7 @@ export class Endpoint {
       if ((!path.link.open && now - path.attachedAt > this.probeTimeout) ||
           (path.proven && now - path.proofAt > this.probeTimeout) ||
           (!path.proven && now - path.attachedAt > this.probeTimeout * 2)) this.dropDatagram(true, via);
-      else if (path.link.open && now - path.lastProbe >= this.probeInterval) {
-        path.lastProbe = now;
-        const seq = this.probeSeq = (this.probeSeq + 1) >>> 0;
-        path.probes.set(seq, now);
-        for (const [s, at] of path.probes) if (now - at > this.probeTimeout) path.probes.delete(s);
-        this.sendFast(encodeFrame({ kind: FrameKind.probe, epoch: this.epoch, stream: 0, seq, time: this.timeBase, payload: new Uint8Array() }, this.timeBase), via);
-      }
+      else if (path.link.open && now - path.lastProbe >= this.probeInterval) this.mark(now, via);
     }
     this.flush();
   }
@@ -411,14 +446,20 @@ export class Endpoint {
       const refund = this.budget.reserve('event', size, now, protectedState);
       if (!refund) break;
       try { if (!ws.send(encoded)) { refund(); break; } } catch { refund(); break; }
-      this.events.sent(e.seq); this.lastEventSent = e.seq; this.stats.bytesSent += size;
+      this.events.sent(e.seq); this.lastEventSent = e.seq; this.stats.bytesSent += size; this.wire.add(size);
     }
     if (this.fastActive) this.flushDatagramEvents(now);
     if (this.acksOut.size && now - this.lastAckSentAt >= this.stateAckInterval) this.flushStateAcks(now);
     for (const [id, q] of this.queued) if (q.deadline <= now) {
       this.queued.delete(id); this.stats.expired++; if (this.trace) this.traceState('discarded', { ...q.frame, data: q.frame.payload }, { reason: 'expired' });
     }
-    if (!this.queued.size) return;
+    if (this.wire.emptied) this.mark(now);
+    for (const [via, path] of this.paths) if (path.window.emptied) this.mark(now, via);
+    if (this.queued.size) this.flushStates(now, maxPackets);
+    if (this.wire.due(now)) this.mark(now);
+    for (const [via, path] of this.paths) if (path.window.due(now)) this.mark(now, via);
+  }
+  private flushStates(now: number, maxPackets: number): void {
     const queue = [...this.queued.values()].sort((a, b) =>
       (b.priority + (now - b.first) / 100) - (a.priority + (now - a.first) / 100));
     let count = 0;
@@ -427,7 +468,7 @@ export class Endpoint {
       const b = encodeFrame(q.frame, this.timeBase);
       const refund = this.budget.reserve('state', b.length, now, this.events.queuedThrough <= this.lastEventSent ? 0 : Infinity);
       if (!refund) continue;
-      const via = this.sendBinary(b, q.frame.payload.length <= this.datagramStateBytes);
+      const via = this.sendBinary(b, q.frame.payload.length <= this.datagramStateBytes, true);
       if (!via) { refund(); this.stats.congested++; continue; }
       count++;
       if (this.trace) this.traceState('sent', { ...q.frame, data: q.frame.payload, via }, { queueMs: now - q.enqueued });

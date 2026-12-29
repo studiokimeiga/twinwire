@@ -223,13 +223,13 @@ await server.listen();
 | `origins` | required | Exact page origins. `allowMissingOrigin` lets non-browser clients in. |
 | `rtc` | none | `createNativeRtcFactory({port, publicIp?, bindAddress?, iceServers?, maxMessageSize?})`. Optional RTC path. |
 | `webtransport` | none | A host from `await createWebTransportHost({url,port,host,cert,privKey})`; optional native HTTP/3 peers required only when creating this host. |
-| `iceServers` | `[]` | Array or `(session) => array \| Promise`. Sent in each welcome. |
+| `iceServers` | `[]` | Array or `(session) => array \| Promise`. Sent in each welcome. A lookup that takes over 2 s (less with a short `handshakeTimeoutMs`) is reported and skipped, so it can't keep players out. |
 | `trustProxy` | false | Read the client address from the last `X-Forwarded-For` hop when the peer is a local proxy. |
 | `resumeGraceMs` | 90 000 | How long a dropped session (and its lobby seat) waits. |
 | `pumpHz` | 60 | How often queued states and events go out. A game ticking faster sets its tick rate (10 to 250), or calls `session.flush()` after each snapshot. |
 | `maxSessions` / `maxConnections` / `maxPerIp` | 256 / 512 / 32 | Sessions (connected or waiting to resume), sockets, and sockets per address. When the sessions are full, a new player replaces the one that has waited longest to resume (with an `expire`), so held seats never lock out someone connecting now. Only connected sessions can fill a server. |
 | `maxSessionsPerIp` | `maxPerIp` | Sessions per address. At the limit a new one replaces that address's longest-disconnected session, so one address can't fill the table. |
-| `rateLimit` | 300 msg/s, 256 KiB/s | Per logical connection, all physical paths together. |
+| `rateLimit` | 300 msg/s, 256 KiB/s | Per logical connection, all physical paths together, with bursts up to twice that. Going over closes the connection and the client resumes; the fourth time in a minute ends the session (`rate`). |
 | `allowImpairment` | false | Honour a client's `impair`. Development only. |
 | `endpoint` | | Endpoint options for every session (below). |
 | `path` | `/connect` | The WebSocket path. |
@@ -291,7 +291,8 @@ trace clock automatically. `StateReceiver.markRendered(sourceTimeMs?)` marks fra
 actual frame must fit its link's capability and may use proven RTC or WS when the primary QUIC path cannot fit it.
 
 `bytesPerSecond` (32 KiB) and `burstBytes`: scheduling budget for states and events (a message bigger than the burst
-goes once the bucket is full). `maxBufferedBytes` (64 KiB): socket backpressure. `maxStateBytes` (64 KiB, at most
+goes once the bucket is full). `maxBufferedBytes` (64 KiB): socket backpressure. `maxQueueMs` (100): how long states may queue in the network, beyond the
+path's own round trip, before new ones wait and replace each other here; `Infinity` turns that off. `maxStateBytes` (64 KiB, at most
 256 KiB). `datagramStateBytes` (8 KiB): bigger states use the WebSocket. `datagramEvents` (true). `stateAckIntervalMs`
 (50). `probeIntervalMs`/`probeTimeoutMs` (250/1500). `maxStreams` (1024). `events: {maxEvents, maxBytes,
 maxEventBytes, maxEarly, maxEarlyBytes, maxRejections}` (512, 1 MiB, 64 KiB, 256 events / 256 KiB waiting for a gap, and
