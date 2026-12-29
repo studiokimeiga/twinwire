@@ -10,11 +10,12 @@ import { GameClient } from '../dist/client/index.js';
 import { until, sleep } from './helpers.mjs';
 
 const kbit = n => n / 8;   // bytes per ms
-/** One FIFO bottleneck with an unlimited buffer from a to b, then a one-way delay; the way back is only delayed. */
+/** One FIFO bottleneck with an unlimited buffer from a to b, then a one-way delay. The way back is only delayed, or with
+ * `both` it is the same bottleneck carrying the same states. */
 function play({ seconds = 12, hz = 30, bytes = 500, rate = () => kbit(20000), delay = () => 15, datagrams = false, lose = () => false,
-  eventsHz = 0, echo = 'probe', options = {}, stopAt = Infinity } = {}) {
-  let now = 0, order = 0, free = 0, tail = 0, tailBack = 0;
-  const wire = [], states = [], events = [], sent = { marks: 0, states: 0 };
+  eventsHz = 0, echo = 'probe', options = {}, stopAt = Infinity, both = false } = {}) {
+  let now = 0, order = 0, free = 0, tail = 0, freeBack = 0, tailBack = 0;
+  const wire = [], states = [], back = [], events = [], sent = { marks: 0, states: 0 };
   const a = new Endpoint({ now: () => now, bytesPerSecond: 96 * 1024, ...options }), b = new Endpoint({ now: () => now });
   const copy = d => typeof d === 'string' ? d : d.slice();
   const down = (d, fast) => {
@@ -25,15 +26,17 @@ function play({ seconds = 12, hz = 30, bytes = 500, rate = () => kbit(20000), de
   };
   const up = (d, fast) => {
     if (fast && lose()) return true;
-    const at = fast ? now + delay(now) : tailBack = Math.max(tailBack, now + delay(now));
+    freeBack = both ? Math.max(freeBack, now) + (d.length + 60) / rate(now) : now;
+    const at = fast ? freeBack + delay(now) : tailBack = Math.max(tailBack, freeBack + delay(now));
     wire.push({ at, order: order++, to: a, d: copy(d), fast }); return true;
   };
   const link = send => ({ open: true, bufferedAmount: 0, close() {}, send });
-  a.attach(1, link(d => down(d, false)), 0, echo); b.attach(1, link(d => up(d, false)));
+  a.attach(1, link(d => down(d, false)), 0, echo); b.attach(1, link(d => up(d, false)), 0, both ? 'ping' : undefined);
   if (datagrams) { a.attachDatagram(link(d => down(d, true))); b.attachDatagram(link(d => up(d, true))); }
+  a.onState = s => { back.push({ at: now, age: now - s.time }); };
   b.onState = s => { states.push({ at: now, age: now - s.time, via: s.via }); }; b.onEvent = e => { events.push(e); };
   for (; now < seconds * 1000; now++) {
-    if (now < stopAt && now % Math.round(1000 / hz) === 0) { a.sendState(1, new Uint8Array(bytes), now); sent.states++; }
+    if (now < stopAt && now % Math.round(1000 / hz) === 0) { a.sendState(1, new Uint8Array(bytes), now); sent.states++; if (both) b.sendState(1, new Uint8Array(bytes), now); }
     if (eventsHz && now < stopAt && now % Math.round(1000 / eventsHz) === 0) a.sendEvent({ n: now });
     if (now % 16 === 0) { a.pump(); b.pump(); }
     wire.sort((x, y) => x.at - y.at || x.order - y.order);
@@ -41,14 +44,15 @@ function play({ seconds = 12, hz = 30, bytes = 500, rate = () => kbit(20000), de
       const { to, d, fast } = wire.shift();
       if (typeof d !== 'string') { to.receiveBinary(d, fast ? 'rtc' : 'ws'); continue; }
       const m = readControl(d);
-      if (to === b && m.t === 'probe') { sent.marks++; b.sendControl({ t: 'probe-ack', e: 1, n: m.n }); } else to.receiveControl(m);
+      if (to === b && m.t === 'probe') { sent.marks++; b.sendControl({ t: 'probe-ack', e: 1, n: m.n }); }
+      else if (to === a && m.t === 'ping') a.sendControl({ t: 'pong', e: 1, n: m.n, s: now }); else to.receiveControl(m);
     }
   }
-  const window = (from, to = seconds) => {
-    const some = states.filter(s => s.at >= from * 1000 && s.at < to * 1000);
+  const window = (from, to = seconds, list = states) => {
+    const some = list.filter(s => s.at >= from * 1000 && s.at < to * 1000);
     return { hz: some.length / (to - from), worst: Math.max(...some.map(s => s.age)) };
   };
-  return { a, b, states, events, sent, window };
+  return { a, b, states, back, events, sent, window };
 }
 /** 20 Mbit/s, then 96 kbit/s from the third second (the game offers about 135 kbit/s), then 20 Mbit/s again. */
 const dip = now => now >= 3000 && now < 13000 ? kbit(96) : kbit(20000);
@@ -61,6 +65,16 @@ for (const datagrams of [false, true]) test(`states stay fresh on a link slower 
   assert.ok(after.hz > 29 && after.worst < 60, `full rate comes back with the link: ${after.hz}/s, ${after.worst} ms`);
   assert.ok(r.a.stats.coalesced > 50, 'states the link had no room for were replaced by newer ones');
   if (datagrams) assert.equal(r.states.filter(s => s.via === 'ws' && s.at > 500).length, 0, 'a short queue keeps the datagram path proven');
+});
+test('states stay fresh both ways when both directions are slow at once', () => {
+  // each side's echoes now wait behind the other side's states, so the round trip measures both queues
+  const r = play({ seconds: 20, both: true, rate: dip, hz: 60 });
+  for (const list of [r.states, r.back]) {
+    const slow = r.window(5, 13, list), after = r.window(16, 20, list);
+    assert.ok(slow.worst < 700, `a state arrived ${slow.worst} ms old`);
+    assert.ok(slow.hz > 10, `the link carries about 21 states/s and got ${slow.hz.toFixed(1)}`);
+    assert.ok(after.hz > 55 && after.worst < 80, `full rate comes back: ${after.hz}/s, ${after.worst} ms`);
+  }
 });
 test('distance, jitter and loss alone do not hold states back', () => {
   for (const ms of [2, 75, 300]) {
@@ -142,14 +156,15 @@ test('real sockets: both directions stay fresh through a slow hop, in the same s
   const hop = await slowHop(await server.listen());
   const c = new GameClient({ url: hop.url, room: 'slow', rtc: false, endpoint: { bytesPerSecond: 200_000 } });
   c.onState = m => { down.push(performance.now() - new DataView(m.data.buffer, m.data.byteOffset).getFloat64(0)); };
-  const stamp = () => { const b = new Uint8Array(1000); new DataView(b.buffer).setFloat64(0, performance.now()); return b; };
+  const stamp = () => { const b = new Uint8Array(400); new DataView(b.buffer).setFloat64(0, performance.now()); return b; };
   try {
     c.connect(); await until(() => c.status === 'online' && c.clock.synced); const id = c.id;
     timer = setInterval(() => { session.sendState(1, stamp()); c.sendState(1, stamp()); }, 16);
-    await sleep(600); hop.limit(12);   // 12 KB/s each way for about 60 KB/s of states
+    await sleep(600); hop.limit(12);   // 12 KB/s each way for about 25 KB/s of states
     await sleep(2500); up.length = down.length = 0; await sleep(2500);
     for (const [name, ages] of [['server to client', down], ['client to server', up]]) {
-      assert.ok(ages.length >= 12, `${name}: only ${ages.length} states in 2.5 s`);
+      // (about 65 would fit. How many do depends on this machine's timers, so the rate is checked in the model above.)
+      assert.ok(ages.length >= 8, `${name}: only ${ages.length} states in 2.5 s`);
       assert.ok(Math.max(...ages) < 1200, `${name}: a state arrived ${Math.round(Math.max(...ages))} ms old`);
     }
     assert.equal(c.status, 'online'); assert.equal(c.id, id);

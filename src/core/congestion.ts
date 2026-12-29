@@ -98,10 +98,13 @@ export class PathWindow {
     this.late = queue > this.targetMs ? this.late + 1 : 0;
     if (this.late >= 3) {
       // Late three times running is a standing queue; less is jitter or a retransmission. Go on with only what the path
-      // delivers in a round trip plus half the target, and let it empty once to learn whether the queue was ours.
+      // delivers in a round trip plus half the target, and let it empty once to learn whether the queue was ours. An
+      // open window is cut to that at once, one already in use by at most half: when both directions are slow, echoes
+      // also wait behind the other side's states, and answering that in full would leave this side with next to nothing.
       const first = this.echoes[0]!, span = now - first.at;
       this.suspect = { rtt, window: this.window };
-      if (span > 0) this.window = Math.max(1, (mark.bytes - first.bytes) / span * (this.base + this.targetMs / 2));
+      const floor = this.window < Infinity ? this.window / 2 : 1;
+      if (span > 0) this.window = Math.max(floor, (mark.bytes - first.bytes) / span * (this.base + this.targetMs / 2));
       this.drain = 'mark'; this.late = 0;
     } else if (this.limited && queue < this.targetMs / 2) {
       this.window *= 1.25; this.limited = false;
