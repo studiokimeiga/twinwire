@@ -1,11 +1,14 @@
 # Compatibility and verification
 
-Twinwire 3.0.0 uses **wire protocol 5** and requires **Node 22+** on a Node server. Deploy matching browser and
+Twinwire 3.x uses **wire protocol 5** and requires **Node 22+** on a Node server. Deploy matching browser and
 server versions together; 2.x clients are not wire-compatible. Native RTC uses **node-datachannel >=0.33.4 <0.34.0**.
 Optional WebTransport uses a separately configured HTTP/3 provider and listener. Both paths need two-way proof;
 the session retains WebSocket fallback. Browser and Worker entries do not import Node or native modules.
 
 ## What was exercised
+
+This page describes the checks behind 3.0. Later releases are in the
+[validation record](https://github.com/studiokimeiga/twinwire/blob/main/validation/STATUS.md) and the [changelog](/reference/changelog).
 
 The 3.0 runtime passes 232 local checks, native RTC and real-server Chromium, Firefox and WebKit tests with normal
 traffic, impairments and WebSocket-only controls. The party example passes on both paths. Actual Chromium and

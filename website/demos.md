@@ -36,8 +36,8 @@ Both include their source. Keep the server and browser on the same Twinwire rele
 
 ## Live game integrations
 
-These eleven games run Twinwire 3.0.0, wire generation 5. Their deployed clients were checked with independent browsers,
-actual gameplay and a dropped connection. The games own their simulation, accounts, assets and persistence.
+These eleven games were checked when they moved to Twinwire 3.0.0, with independent browsers, actual gameplay and a
+dropped connection. They update on their own schedules. The games own their simulation, accounts, assets and persistence.
 
 | Game | Try it | Recovery exercised |
 | --- | --- | --- |
