@@ -44,6 +44,7 @@ jobs:
       - run: npm ci --prefix examples/starter
       - run: npm ci --prefix examples/starter-worker
       - run: npm run build --prefix examples/starter-worker
+      - run: npm test --prefix create-twinwire
       - run: bash tools/prepare-browser-runner.sh
       - run: npx playwright install --with-deps chromium
       - name: Real Node RTC, forced WebSocket and Worker starter recovery and tracing
