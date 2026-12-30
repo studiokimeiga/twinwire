@@ -25,6 +25,8 @@
   `cloudflareTurn` limits its request to 10 seconds.
 - Fix a throw from the client's `onSession` or `onStatus` ending the session as a protocol error. These,
   `onSessionLost` and `onEventAck` are now reported to `onError` like the others, and a throwing `onError` is ignored.
+- The Node server sends everything one tick produces for a player in one write instead of one per message: about 10%
+  less CPU with 50 players and eight states per snapshot. Messages and their order are unchanged.
 - The starters use Twinwire 3.3.0 (they were still on 3.0.0).
 - No wire change: generation 5 is unchanged. The measurement uses the ping and probe messages every 3.x peer answers.
 

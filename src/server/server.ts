@@ -1,6 +1,7 @@
 import { GameSession } from '../core/session.js';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { Duplex } from 'node:stream';
 import { Endpoint, type EndpointOptions, type Impairment, type StateMessage, type StateOptions } from '../core/endpoint.js';
 import { TokenBucket } from '../core/budget.js';
 import { readControl, record as isRecord, stringify, VERSION, MAX_CONTROL_BYTES, isUint, type Json, type JsonInput } from '../core/protocol.js';
@@ -68,8 +69,21 @@ function within<T>(value: T | Promise<T>, ms: number, what: string): Promise<T> 
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} took longer than ${Math.round(ms)} ms`)), ms); });
   return Promise.race([Promise.resolve(value), late]).finally(() => clearTimeout(timer));
 }
+const BATCH_BYTES = 16 * 1024;
+/** Everything one tick sends on a connection leaves in one write. A snapshot of eight streams is eight messages, and a
+ * system call for each cost more than building them. Nothing waits longer than the code that is already running. */
+function batched(raw: Duplex): (write: () => void) => void {
+  let corked = false;
+  const release = () => { corked = false; raw.uncork(); };
+  return write => {
+    if (!corked) { corked = true; raw.cork(); process.nextTick(release); }
+    write();
+    // Bytes held here count as `bufferedAmount`: a few large states must not look like a socket that is falling behind.
+    if (raw.writableLength > BATCH_BYTES) { raw.uncork(); raw.cork(); }
+  };
+}
 interface Connection {
-  ws: Ws; ip: string; started: number; lastSeen: number; authenticating: boolean;
+  ws: Ws; ip: string; batch: (write: () => void) => void; started: number; lastSeen: number; authenticating: boolean;
   record?: SessionRecord; epoch: number; rtc?: RtcPeer; attempt: number; rtcStarted: number;
   messages: TokenBucket; bytes: TokenBucket;
   wtTicket?: string; wtAttempt: number; wtOfferAt: number; wtClose?: () => void;
@@ -214,7 +228,7 @@ export class GameServer {
     }
     const now = performance.now(), rate = this.options.rateLimit ?? {};
     const msgs = rate.messages ?? 300, bytes = rate.bytes ?? 256 * 1024;
-    const c: Connection = { ws, ip, started: now, lastSeen: now, authenticating: false, epoch: 0, attempt: 0, rtcStarted: 0, wtAttempt: 0, wtOfferAt: -Infinity,
+    const c: Connection = { ws, ip, batch: batched(req.socket), started: now, lastSeen: now, authenticating: false, epoch: 0, attempt: 0, rtcStarted: 0, wtAttempt: 0, wtOfferAt: -Infinity,
       messages: new TokenBucket(msgs, msgs * 2, now), bytes: new TokenBucket(bytes, Math.max(bytes * 2, this.maxFrame * 2), now) };
     this.connections.add(c); this.stats.connectionsAccepted++;
     ws.on('error', () => {});
@@ -309,7 +323,7 @@ export class GameServer {
     const socket = c.ws, base = performance.now();   // the connection's time base: frame times travel relative to it
     s.endpoint.attach(c.epoch, {
       get open() { return socket.readyState === 1; }, get bufferedAmount() { return socket.bufferedAmount; },
-      send(data) { if (socket.readyState !== 1) return false; socket.send(data); return true; }, close() { socket.close(); },
+      send(data) { if (socket.readyState !== 1) return false; c.batch(() => socket.send(data)); return true; }, close() { socket.close(); },
     }, base, 'probe');
     s.endpoint.onFastDown = via => via === 'wt' ? this.stopWt(c, true) : this.stopRtc(c, true);
     const wt = this.offerWt(c);
