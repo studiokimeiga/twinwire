@@ -1,6 +1,7 @@
 import { createGameServer, type GameServerOptions, type GameServer, type GameSession } from './server.js';
 import { channelName, channelSchema, encodeChannel, decodeChannel, namedEvent, type LatestChannels, type ChannelHandler } from '../core/channels.js';
-import type { JsonInput } from '../core/protocol.js';
+import type { Json, JsonInput } from '../core/protocol.js';
+import type { SavedSessions } from './handover.js';
 export interface EventServerOptions extends GameServerOptions { namespace: string; latest?: LatestChannels }
 export class ServerEventChannel {
   readonly rooms = new Set<string>();
@@ -69,6 +70,19 @@ export class EventServer {
     for (const channel of this.channels.values()) if (channel.id !== exclude) channel.emit(name, data);
   }
   emit(name: string, data: JsonInput = null): void { this.broadcast(name, data); }
+  /** `GameServer.suspend` for channels: their rooms are handed over too. */
+  suspend(save: (channel: ServerEventChannel) => JsonInput | null | void = () => null): SavedSessions {
+    return this.game.suspend(s => { const c = this.channels.get(s.id); return c ? { rooms: [...c.rooms], data: save(c) ?? null } : null; });
+  }
+  /** `GameServer.restore` for channels. `load` takes the place of `onConnection`: register the handlers there. */
+  restore(saved: SavedSessions, load: (channel: ServerEventChannel, data: Json) => void): number {
+    return this.game.restore(saved, (session, value) => {
+      const { rooms, data } = value as { rooms: string[]; data: Json }, channel = new ServerEventChannel(this, session);
+      this.channels.set(channel.id, channel);
+      try { for (const room of rooms) channel.join(room); load(channel, data); }
+      catch (e) { this.channels.delete(channel.id); channel.leave(); throw e; }
+    });
+  }
   listen(): Promise<number> { return this.game.listen(); }
   async close(): Promise<void> { await this.game.close(); this.channels.clear(); this.rooms.clear(); }
 }
