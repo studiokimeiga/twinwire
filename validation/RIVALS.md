@@ -7,8 +7,9 @@ up and why. The benchmark comes from the Twinwire project itself, so it isn't in
   slow-link change listed under "Unreleased" in the changelog. The others are released versions.
 - twinwire 3.3.0, node-datachannel (Twinwire) 0.33.4, @colyseus/core 0.18.31, @colyseus/schema 5.0.53, @colyseus/sdk 0.18.11, @colyseus/ws-transport 0.18.6, @geckos.io/client 3.1.0, @geckos.io/server 3.1.0, socket.io 4.8.4, socket.io-client 4.8.4, node-datachannel (geckos.io) 0.32.1.
 - Node v22.24.0, Linux 6.18.44, 4 cores of an Intel Xeon at 2.30 GHz, TCP cubic. Node clients on the same machine.
-- 263 runs and 30 more for the checks at the end. None failed and no stack reported an error. Raw numbers: [rivals.json](rivals.json),
-  [rivals-bbr.json](rivals-bbr.json), [rivals-npm-3.3.0.json](rivals-npm-3.3.0.json).
+- 263 runs and 66 more for the checks at the end. None failed and no stack reported an error. Raw numbers: [rivals.json](rivals.json),
+  [rivals-64kbit.json](rivals-64kbit.json), [rivals-128kbit.json](rivals-128kbit.json), [rivals-bbr.json](rivals-bbr.json),
+  [rivals-npm-3.3.0.json](rivals-npm-3.3.0.json).
 
 ## Reading the results
 
@@ -34,9 +35,12 @@ What is behind these:
   are current again within a quarter of a second of the link recovering.
 - **This lead is new.** Twinwire 3.3.0 from npm behaves like the others here: 1.3 to 1.6 s late, and 106 to 146 old
   snapshots after a freeze (tables below). The change was developed with the same kind of link, at the same 96 kbit/s, so
-  this scenario suits it. How it does at other rates, or with latency and loss, isn't shown here.
+  this scenario suits it. It was therefore repeated at 64 and 128 kbit/s (tables below): Twinwire stays ahead at both, by
+  less the closer the link comes to being fast enough. At 128 kbit/s its snapshots are 0.10 to 0.15 s old (median) and
+  those of the closest rival, Colyseus raw messages, 0.3 s. How it does with latency and loss isn't shown here.
 - **A dropped connection.** In 1 of 5 slow runs Colyseus state sync lost its connection (code 1006) just as the link
-  recovered, and was back 0.2 s later as the same player. It also happened in 1 of 3 runs with BBR. Probably the server's
+  recovered, and was back 0.2 s later as the same player. It also happened in 1 of 3 runs with BBR and, at 64 kbit/s, in all 3
+  and in 1 of 3 with raw messages. Probably the server's
   heartbeat gave up while the answers were stuck in the queue; that wasn't confirmed.
 - **The 3 s cut is the kindest length for Colyseus and geckos.io.** In every cut from 1.5 to 5 s they came back about 3.1 s
   or 6.3 s after it began (3 of the 10 Colyseus runs with a 3 s cut: 4.1 s). For Colyseus that is its fixed retry schedule
@@ -159,6 +163,57 @@ Cells are the median over the repetitions, with the lowest and highest in bracke
 5 repetitions per stack.
 
 ## Checks
+
+### Slow link at other rates
+
+3 repetitions per stack at each rate, columns as in 2.
+
+64 kbit/s, during:
+
+| Stack | Snapshots/s | Age p50, ms | Age p99, ms | Age max, ms | On screen p50, ms | On screen p99, ms | Down, kB/s |
+|---|---|---|---|---|---|---|---|
+| Twinwire, WebRTC | 7.4 (6.9–7.5) | 362 (284–428) | 1074 (985–1094) | 1074 (985–1094) | 474 (409–552) | 1502 (1394–1550) | 8.4 (8.4–8.5) |
+| Twinwire, WebSocket | 11.5 (11–11.9) | 274 (182–328) | 784 (402–912) | 817 (410–944) | 327 (232–387) | 813 (475–931) | 8.2 (8.2–8.3) |
+| Socket.IO | 10.1 (9.4–10.1) | 2303 (2110–2360) | 4387 (4130–4509) | 4420 (4130–4543) | 2886 (2852–2915) | 6557 (6545–6789) | 8.3 (8.2–8.3) |
+| Colyseus, state sync | 7.4 (7.3–7.8) | 2096 (2046–2415) | 4282 (4263–7471) | 4282 (4263–7471) | 3197 (3174–3272) | 7431 (7405–7465) | 8.2 (8.1–8.4) |
+| Colyseus, raw messages | 11.5 (10.8–11.8) | 1934 (1906–2057) | 4121 (3912–4260) | 4154 (3945–4294) | 2592 (2585–2607) | 6079 (5985–6303) | 8.3 (8.2–8.3) |
+| geckos.io | 11.5 (11.5–11.8) | 2570 (2475–2809) | 4704 (4659–4939) | 4720 (4693–4972) | 2878 (2803–2987) | 4789 (4690–5004) | 8.3 (8.2–8.3) |
+
+After the link is restored:
+
+| Stack | Fresh again after, ms | Age p50, ms | Age p99, ms | Age max, ms | Same player |
+|---|---|---|---|---|---|
+| Twinwire, WebRTC | 13 (11–22) | 8.8 (8.5–9.7) | 132 (84.9–157) | 386 (265–457) | yes |
+| Twinwire, WebSocket | 11 (11–19) | 8.6 (8.6–8.8) | 25.5 (20.2–30.1) | 208 (192–213) | yes |
+| Socket.IO | 57 (53–58) | 0.5 (0.5–0.6) | 6506 (6489–6736) | 6640 (6621–6870) | yes |
+| Colyseus, state sync | 230 (220–231) | 0.4 | 7412 (0.6–7478) | 7512 (24.2–7544) | yes |
+| Colyseus, raw messages | 49 (43–238) | 0.5 (0.3–0.5) | 5920 (0.6–6021) | 6052 (1.6–6155) | yes |
+| geckos.io | 47 (44–48) | 0.5 (0.5–0.6) | 4333 (4314–4657) | 4734 (4614–4891) | yes |
+
+128 kbit/s, during:
+
+| Stack | Snapshots/s | Age p50, ms | Age p99, ms | Age max, ms | On screen p50, ms | On screen p99, ms | Down, kB/s |
+|---|---|---|---|---|---|---|---|
+| Twinwire, WebRTC | 18.9 (18.4–19.8) | 146 (142–156) | 335 (318–385) | 340 (330–399) | 180 (176–191) | 388 (369–446) | 16.3 (16.3–16.4) |
+| Twinwire, WebSocket | 24.6 (24.5–24.9) | 102 (96.1–104) | 246 (235–250) | 263 (261–268) | 126 (118–127) | 271 (268–280) | 16.2 (16.1–16.3) |
+| Socket.IO | 24.9 (24.7–25.1) | 918 (916–937) | 1716 (1652–1798) | 1744 (1674–1825) | 915 (915–949) | 1726 (1672–1816) | 16.2 (16.2–16.3) |
+| Colyseus, state sync | 16.2 (14.8–16.2) | 1056 (955–1060) | 3988 (3973–4030) | 4022 (4006–4064) | 1446 (1445–1451) | 4517 (4515–4970) | 16.2 (16.1–16.3) |
+| Colyseus, raw messages | 28 (28–28.1) | 298 (287–298) | 665 (648–666) | 686 (664–687) | 315 (302–316) | 682 (662–683) | 16.1 (16.1–16.2) |
+| geckos.io | 25.8 (22.2–25.8) | 633 (629–1158) | 1364 (1360–1914) | 1376 (1371–1917) | 656 (652–1204) | 1383 (1379–1962) | 16.3 |
+
+After the link is restored:
+
+| Stack | Fresh again after, ms | Age p50, ms | Age p99, ms | Age max, ms | Same player |
+|---|---|---|---|---|---|
+| Twinwire, WebRTC | 12 (10–12) | 8.7 (8.6–8.8) | 27.9 (24.7–30.8) | 96.6 (62.5–114) | yes |
+| Twinwire, WebSocket | 13 (12–15) | 8.5 (8.5–9.3) | 20.4 (16.7–31.2) | 113 (101–119) | yes |
+| Socket.IO | 24 (20–25) | 0.4 (0.4–0.5) | 1583 (1495–1670) | 1683 (1595–1769) | yes |
+| Colyseus, state sync | 39 (35–39) | 0.5 | 4476 (4470–4931) | 4609 (4603–5065) | yes |
+| Colyseus, raw messages | 18 (17–18) | 0.4 | 550 (510–566) | 649 (611–666) | yes |
+| geckos.io | 22 (17–22) | 0.5 (0.4–0.5) | 1277 (1277–1875) | 1377 (1377–1974) | yes |
+
+These runs were added in review, after the rest, on the same machine: `sudo node run.mjs --only slow --reps 3 --slow 64kbit
+--out 64.json`.
 
 ### Slow link with BBR instead of cubic
 

@@ -95,6 +95,7 @@ live demos that run the library in your browser), and the reference.
 - [Operations](docs/OPERATIONS.md): hosting, the UDP port, TURN, budgets, health.
 - [Transport and resource controls](docs/TRANSPORTS.md): WebTransport, timing traces, bulk requests and mixed traffic.
 - [Validation](validation/STATUS.md): what was tested, where, and with what results.
+- [Next to Socket.IO, Colyseus and geckos.io](validation/RIVALS.md): measured on the same links, including where Twinwire is behind.
 
 ## Develop
 
