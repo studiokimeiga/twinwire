@@ -1,0 +1,23 @@
+{
+  "name": "twinwire-rivals-benchmark",
+  "private": true,
+  "type": "module",
+  "description": "Runs Twinwire, Socket.IO, Colyseus and geckos.io through the same network scenarios. Not published.",
+  "scripts": {
+    "bench": "node run.mjs",
+    "report": "node report.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@colyseus/core": "0.18.31",
+    "@colyseus/schema": "5.0.53",
+    "@colyseus/sdk": "0.18.11",
+    "@colyseus/ws-transport": "0.18.6",
+    "@geckos.io/client": "3.1.0",
+    "@geckos.io/server": "3.1.0",
+    "socket.io": "4.8.4",
+    "socket.io-client": "4.8.4"
+  }
+}
