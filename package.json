@@ -90,6 +90,8 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "example": "node examples/party/server.mjs",
     "test:example": "node tools/party-e2e.mjs",
+    "phone-test": "node examples/phone-test/server.mjs",
+    "test:phone-page": "node tools/phone-test-e2e.mjs",
     "soak": "node --expose-gc tools/soak.mjs",
     "test:worker": "node tools/worker-e2e.mjs"
   },

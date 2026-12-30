@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Twinwire phone test</title>
+<style>
+  :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); --dim: color-mix(in srgb, currentColor 65%, transparent); }
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 22px; margin: 4px 0; } p { margin: 8px 0; } #net { color: var(--dim); font-size: 15px; font-variant-numeric: tabular-nums; }
+  section { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 16px 0; } section h2 { font-size: 19px; margin: 0 0 6px; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 20px; border-radius: 10px; border: 1px solid var(--line); background: none; color: inherit; margin: 8px 8px 0 0; }
+  button.main { background: #2456d6; border-color: #2456d6; color: #fff; }
+  ol { padding-left: 24px; } li { margin: 8px 0; } li small { display: block; color: var(--dim); } .pass b { color: #1a8a4a; } .fail b { color: #d23b3b; }
+  textarea { width: 100%; box-sizing: border-box; height: 12rem; font: 13px/1.4 ui-monospace, monospace; margin-top: 10px; }
+</style>
+<h1>Twinwire phone test</h1>
+<p id="net">Connecting</p>
+<section id="card" aria-live="polite"></section>
+<ol id="results"></ol>
+<div id="done" hidden><button class="main" id="copy">Copy the report</button><button id="again">Start over</button>
+<p>It holds your browser's name and version and the numbers above, no addresses.</p><textarea id="report" readonly aria-label="Report"></textarea></div>
+<script type="module">
+import { GameClient } from './twinwire.mjs';
+const STEPS = [
+  ['Sit still', 'Keep this page open for about 15 seconds.'],
+  ['Wi-Fi to mobile data', 'Turn Wi-Fi off, come back to this page, and wait about 10 seconds.'],
+  ['Mobile data to Wi-Fi', 'Turn Wi-Fi on again, wait until it has connected, and come back.'],
+  ['Lock for 10 seconds', 'Lock the phone, count to 10, unlock it.'],
+  ['Lock for a minute', 'Lock the phone for a full minute, then unlock it.'],
+  ['Another app', 'Open another app for 30 seconds, then come back.'],
+  ['Airplane mode', 'Turn airplane mode on for 10 seconds, then off, and come back.'],
+  ['Bad signal', 'Walk somewhere the signal is poor, such as a lift or a basement, and back out. Skip it if you have no such place.'],
+];
+const $ = id => document.getElementById(id), KEY = 'twinwire-phone-test', url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/connect`;
+let saved = null; try { saved = JSON.parse(sessionStorage.getItem(KEY)); } catch {}
+// all of it is saved together: the counters have to match the events in the checkpoint
+const run = saved?.run ?? { at: new Date().toISOString(), step: 0, now: null, results: [], up: 0, down: 0 };
+if (saved && run.now) run.now.reloads++;
+let client, settling = false, over = false, visibleAt = Date.now(), lastState = 0, seen = null;
+const save = () => { if (!over) try { sessionStorage.setItem(KEY, JSON.stringify({ run, checkpoint: client.checkpoint() })); } catch {} };
+const fresh = () => ({ start: Date.now(), players: 0, reloads: 0, drops: 0, lost: 0, repeated: 0, silence: 0, back: 0, ages: Array(201).fill(0), queue: 0, wires: [], net: [] });
+const note = (list, v) => { if (v && list.at(-1) !== v && list.length < 20) list.push(v); };
+const wire = t => ({ rtc: 'WebRTC', wt: 'WebTransport', ws: 'WebSocket' })[t];
+
+function connect(checkpoint) {
+  if (!checkpoint) run.up = run.down = 0;   // someone new: they count from zero
+  client = new GameClient({ url, room: 'phone', ...(new URLSearchParams(location.search).get('rtc') === '0' ? { rtc: false } : {}), ...(checkpoint ? { checkpoint } : {}) });
+  client.bindPageLifecycle();
+  client.onError = e => console.warn(e.message);
+  client.onStatus = s => { if (run.now && s === 'connecting') run.now.drops++; };
+  client.onSession = ({ id }) => { if (seen !== null && seen !== id && run.now) run.now.players++; seen = id; setTimeout(save); };
+  client.onSessionLost = () => { if (run.now) run.now.players++; seen = null; client.close(); setTimeout(() => connect(null), 500); };
+  client.onEvent = e => {
+    if (!Number.isSafeInteger(e?.down)) return;
+    if (run.now) { if (e.down <= run.down) run.now.repeated++; else run.now.lost += e.down - run.down - 1; }
+    run.down = Math.max(run.down, e.down); setTimeout(save);   // (after it has been acknowledged)
+  };
+  client.onState = s => {
+    const now = Date.now(), v = new DataView(s.data.buffer, s.data.byteOffset), n = run.now;
+    server = { up: v.getUint32(4), lost: v.getUint32(8), repeated: v.getUint32(12) };
+    if (n && document.visibilityState === 'visible') {
+      if (lastState >= visibleAt) n.silence = Math.max(n.silence, now - lastState); else n.back = Math.max(n.back, now - Math.max(visibleAt, n.start));
+      if (client.clock.synced) n.ages[Math.max(0, Math.min(200, Math.floor((client.clock.serverTime(performance.now()) - s.time) / 10)))]++;
+      n.queue = Math.max(n.queue, client.endpoint.stats.queueMs ?? 0); note(n.wires, wire(client.transport)); note(n.net, navigator.connection?.type);
+    }
+    lastState = now;
+  };
+  client.connect();
+}
+let server = { up: 0, lost: 0, repeated: 0 };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') visibleAt = Date.now(); save(); });
+addEventListener('pagehide', save);
+setInterval(() => { if (client.status === 'online' || client.status === 'connecting') { client.sendEvent({ up: ++run.up }); save(); } }, 1000);
+
+function begin() { run.now = { ...fresh(), before: { lost: server.lost, repeated: server.repeated } }; save(); show(); }
+async function finish() {
+  settling = true; show(); const end = Date.now() + 30000, n = run.now; let good = 0;
+  // over when play is back to normal: 3 seconds of fresh states, and nothing of ours still on its way
+  while (good < 6 && Date.now() < end) { await new Promise(r => setTimeout(r, 500)); good = client.status === 'online' && Date.now() - lastState < 400 && client.endpoint.events.size < 3 ? good + 1 : 0; }
+  const same = !n.players, upLost = same ? server.lost - n.before.lost : 0, upRepeated = same ? server.repeated - n.before.repeated : 0;
+  const total = n.ages.reduce((a, b) => a + b, 0); let half = 0, typical = 0; while (typical < 200 && (half += n.ages[typical]) < total / 2) typical++;
+  const r = { step: STEPS[run.step][0], same, back: good >= 6, lost: n.lost + upLost, repeated: n.repeated + upRepeated, seconds: Math.round((Date.now() - n.start) / 1000),
+    silence: n.silence, resume: n.back, typical: typical * 10 + 10, oldest: n.ages.findLastIndex(c => c) * 10 + 10, queue: Math.round(n.queue), drops: n.drops, reloads: n.reloads, wires: n.wires, net: n.net };
+  r.pass = r.same && r.back && !r.lost && !r.repeated; run.results.push(r); run.now = null; run.step++; settling = false; save(); show();
+}
+function skip() { run.results.push({ step: STEPS[run.step][0], skipped: true }); run.now = null; run.step++; save(); show(); }
+
+const s1 = ms => `${(ms / 1000).toFixed(1)} s`;
+function describe(r) {
+  if (r.skipped) return 'skipped';
+  return [r.same ? 'same player' : 'came back as a NEW player', ...(r.back ? [] : ['did NOT recover within 30 s']), `${r.lost} events lost, ${r.repeated} repeated`, `longest silence ${s1(r.silence)}`,
+    ...(r.resume ? [`playing ${s1(r.resume)} after returning`] : []), `states usually under ${r.typical} ms old, at worst ${r.oldest > 2000 ? 'over 2000' : r.oldest} ms`, ...(r.queue ? [`queue up to ${r.queue} ms`] : []),
+    `reconnected ${r.drops}x`, ...(r.reloads ? [`page reloaded ${r.reloads}x`] : []), r.wires.join(' > ') || 'no states', ...(r.net.length ? [r.net.join(' > ')] : [])].join(', ');
+}
+function report() {
+  const n = f => run.results.filter(f).length;
+  return `Twinwire ${'%VERSION%'} phone test, ${run.at}\n${navigator.userAgent}\n${n(r => r.pass)} passed, ${n(r => !r.pass && !r.skipped)} failed, ${n(r => r.skipped)} skipped\n\n` +
+    run.results.map((r, i) => `${i + 1}. ${r.step}: ${r.skipped ? '' : r.pass ? 'PASS, ' : 'FAIL, '}${describe(r)}${r.skipped ? '' : ` (${r.seconds} s)`}`).join('\n') + '\n';
+}
+function show() {
+  const card = $('card'), step = STEPS[run.step], button = (text, fn, main) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; if (main) b.className = 'main'; return b; };
+  card.hidden = !step; $('done').hidden = !!step;
+  if (step) {
+    const h = document.createElement('h2'), p = document.createElement('p'); h.textContent = `${run.step + 1} of ${STEPS.length}. ${step[0]}`; p.textContent = settling ? 'Checking that play is back to normal' : step[1];
+    card.replaceChildren(h, p, ...(settling ? [] : run.now ? [button("I'm back", finish, true)] : [button('Start', begin, true), button('Skip', skip)]));
+  } else $('report').value = report();
+  $('results').replaceChildren(...run.results.map(r => { const li = document.createElement('li'), b = document.createElement('b'), d = document.createElement('small');
+    li.className = r.skipped ? '' : r.pass ? 'pass' : 'fail'; b.textContent = `${r.step}: ${r.skipped ? 'skipped' : r.pass ? 'pass' : 'FAIL'}`; if (!r.skipped) d.textContent = describe(r); li.append(b, d); return li; }));
+}
+$('copy').onclick = async () => { const t = $('report'); try { await navigator.clipboard.writeText(t.value); $('copy').textContent = 'Copied'; } catch { t.focus(); t.select(); $('copy').textContent = 'Select all, then copy'; } };
+$('again').onclick = () => { over = true; sessionStorage.removeItem(KEY); client.close(); location.reload(); };
+setInterval(() => { $('net').textContent = client.status === 'online' ? `${wire(client.transport)}, ${Math.round(client.clock.rttMs)} ms round trip` : client.status === 'lost' ? 'Session lost, starting a new one' : 'Reconnecting'; }, 250);
+if (saved?.checkpoint) seen = saved.checkpoint.id;
+connect(saved?.checkpoint ?? null); show();
+window.__phone = { get client() { return client; }, run };
+</script>
+</html>
