@@ -10,11 +10,11 @@ const copy = async () => { try { await navigator.clipboard.writeText('npm instal
 <template>
   <section class="hero">
     <div class="text">
-      <h1>One session.<br />Two delivery modes.</h1>
+      <h1>Connections drop.<br />Players don't.</h1>
       <p class="lede">
-        Multiplayer networking for browser games. <span class="ws">Reliable, ordered events</span> for actions that
-        must arrive. <span class="dg">Fresh, replaceable state</span> for movement and snapshots. One player session
-        survives dropped connections, app switches and Wi-Fi hand-offs. Your server owns the game; Twinwire keeps the session.
+        Multiplayer networking for browser games. Same player, same seat, for up to 90 seconds by default.
+        <span class="ws">Reliable, ordered events</span> for actions that must arrive.
+        <span class="dg">Fresh, replaceable state</span> for movement and snapshots.
       </p>
       <p class="transport-note">WebSocket carries the session and reliable events. State can use WebRTC or optional <a :href="withBase('/reference/api/transports#optional-webtransport-fast-path')">WebTransport over HTTP/3</a>, with WebSocket fallback. WebTransport requires a configured HTTP/3 host and browser support; every datagram path must prove itself.</p>
       <div class="cta">
@@ -42,7 +42,7 @@ const copy = async () => { try { await navigator.clipboard.writeText('npm instal
 
 <style scoped>
 .hero { max-width: 1152px; margin: 0 auto; padding: 56px 24px 24px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 40px; align-items: center; }
-h1 { font-family: var(--tw-font-display); font-weight: 800; font-size: clamp(54px, 7.4vw, 96px); line-height: 0.92; letter-spacing: 0.005em; margin: 0 0 22px; color: var(--tw-ink); }
+h1 { font-family: var(--tw-font-display); font-weight: 800; font-size: clamp(46px, 5.4vw, 70px); line-height: 0.92; letter-spacing: 0.005em; margin: 0 0 22px; color: var(--tw-ink); }
 .lede { font-size: 19px; line-height: 1.6; color: var(--tw-ink-2); margin: 0 0 26px; max-width: 34em; }
 .cta { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .links { display: flex; flex-wrap: wrap; gap: 10px; }
