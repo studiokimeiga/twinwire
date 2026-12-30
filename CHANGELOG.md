@@ -7,6 +7,8 @@
   `takeHandover` keep them in a file in between). Players see a short reconnect. Clients need no update. Crashes still
   lose sessions.
 - A client that connects while the server is shutting down tries again. It was refused for good before.
+- Clients running in Node 22.23 try again at once when a server is unreachable. That version's built-in WebSocket
+  reports the failure without closing, which left them waiting for the heartbeat timeout. Browsers were not affected.
 - Fix states arriving seconds late on a connection slower than the game's traffic. `bufferedAmount` doesn't see what
   the kernel, SCTP and routers have queued, so latest-wins never applied: snapshots kept piling up in order (4 s behind
   after 15 s at 96 kbit/s, and growing). The endpoint now measures that queue on each path and, while it stands above
