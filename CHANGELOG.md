@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.4.0 (2026-12-31)
 
 - A server can be restarted without losing its players: `server.suspend()` and `lobby.suspend()` hand over sessions,
   seats, rooms and undelivered events, and `restore()` takes them up in the next process (`saveHandover` and
