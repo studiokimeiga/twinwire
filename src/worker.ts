@@ -85,7 +85,10 @@ export class SocketSessionServer {
       ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
     if (!bytes) { c.socket.close(1002, 'protocol'); return; }
     const now = performance.now(); c.lastSeen = now;
-    if (!c.messages.take(1, now) || !c.bytes.take(bytes.byteLength, now)) { this.stats.rateLimited++; c.socket.close(1008, 'rate'); return; }
+    if (!c.messages.take(1, now) || !c.bytes.take(bytes.byteLength, now)) {
+      if (c.socket.readyState !== 1) return;   // already closing: the rest of the same burst is not another offence
+      this.stats.rateLimited++; c.socket.close(c.record ? c.record.session.overRate(now) : 1008, 'rate'); return;
+    }
     try {
       if (typeof data !== 'string') {
         if (!c.record || bytes.length > c.record.session.endpoint.maxFrameBytes) throw new Error('Unexpected binary frame');
@@ -148,7 +151,7 @@ export class SocketSessionServer {
     s.endpoint.attach(c.epoch,{
       get open(){return socket.readyState === 1;},get bufferedAmount(){return socket.bufferedAmount ?? 0;},
       send(data){if(socket.readyState!==1)return false;socket.send(data);return true;},close(){socket.close();},
-    },base);
+    },base,'probe');
     s.endpoint.sendControl({t:'welcome',v:VERSION,e:c.epoch,b:base,id:s.id,token:record.token,resumed,r:s.endpoint.events.received,a:s.endpoint.events.acknowledged,rtc:false,ice:[]});
     try { this.options.onSession?.(s,resumed); } catch(error) { this.report(error); }
     s.endpoint.flush();

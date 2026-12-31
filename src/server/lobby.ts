@@ -44,12 +44,12 @@ export class Room {
   readonly members = new Map<string, Member>();
   host: Member | null = null;
   countdownEndsAt: number | null = null;
-  readonly createdAt = Date.now();
   emptySince: number | null = null;
   closed = false;
   /** @internal */ countdown?: ReturnType<typeof setTimeout>;
+  /** @internal The host before a restart, until they are back. */ hostBefore?: Member | null;
   constructor(readonly lobby: Lobby, readonly code: string, readonly mode: string, public visibility: Visibility,
-    readonly maxMembers: number, meta: Record<string, Json>) { this.meta = meta; }
+    readonly maxMembers: number, meta: Record<string, Json>, readonly createdAt = Date.now()) { this.meta = meta; }
   get connectedCount() { let n = 0; for (const m of this.members.values()) if (m.connected) n++; return n; }
   memberAt(seat: number): Member | undefined { for (const m of this.members.values()) if (m.seat === seat) return m; return undefined; }
   view(viewer: Member | null): RoomView {
@@ -57,7 +57,7 @@ export class Room {
       seat: m.seat, name: m.name, ready: m.ready, connected: m.connected, host: m === this.host, meta: m.meta,
     }));
     return { code: this.code, mode: this.mode, visibility: this.visibility, phase: this.phase, maxMembers: this.maxMembers,
-      meta: this.meta, you: viewer?.seat ?? -1, members, countdownEndsAt: this.countdownEndsAt };
+      meta: this.meta, you: viewer?.seat ?? -1, members, countdownEndsAt: this.countdownEndsAt === null ? null : this.lobby.server.clientTime(this.countdownEndsAt) };
   }
   /** Reliable event to every member (disconnected ones get it on resume). Returns members whose outbox was full. */
   broadcast(data: JsonInput, except?: Member): Member[] {
@@ -80,6 +80,15 @@ export class Room {
   /** Start now (skips the ready countdown). */
   start(): void { this.lobby.startRoom(this); }
   close(reason = 'closed'): void { this.lobby.closeRoom(this, reason); }
+}
+/** What `Lobby.suspend` returns: plain JSON for the process that takes over. */
+export interface SavedLobby { v: 1; rooms: SavedRoom[] }
+export interface SavedRoom {
+  code: string; mode: string; visibility: Visibility; maxMembers: number; phase: string; createdAt: number;
+  /** How long it had been empty, in ms, or null when it had members. */
+  emptyFor: number | null;
+  host: string | null; meta: Record<string, Json>; data: Json;
+  members: { id: string; seat: number; joinedAt: number; name: string; meta: Record<string, Json>; data: Json }[];
 }
 type Reply = { ok: true; room: RoomView | null } | { ok: false; error: string };
 export class Lobby {
@@ -127,6 +136,49 @@ export class Lobby {
   memberOf(session: GameSession): Member | undefined { return this.bySession.get(session.id); }
   roomOf(session: GameSession): Room | undefined { return this.bySession.get(session.id)?.room; }
   dispose(): void { clearInterval(this.timer); for (const f of this.off) f(); for (const r of [...this.rooms.values()]) this.closeRoom(r, 'shutdown'); }
+  /** Hand over every room and seat, in the same tick as `server.suspend()`. The lobby is finished afterwards. `save.room`
+   * and `save.member` return what your game keeps in `room.data` and `member.data`, as JSON. */
+  suspend(save: { room?: (room: Room) => JsonInput | null | void; member?: (member: Member) => JsonInput | null | void } = {}): SavedLobby {
+    clearInterval(this.timer); for (const f of this.off) f();
+    const now = Date.now(), json = <T>(v: T) => JSON.parse(JSON.stringify(v ?? null)) as T & Json, rooms: SavedRoom[] = [];
+    for (const r of this.rooms.values()) {
+      clearTimeout(r.countdown);
+      try {
+        rooms.push({ code: r.code, mode: r.mode, visibility: r.visibility, maxMembers: r.maxMembers, phase: r.phase, createdAt: r.createdAt,
+          emptyFor: r.emptySince === null ? null : now - r.emptySince, host: r.host?.session.id ?? null, meta: json(r.meta), data: json(save.room?.(r) ?? null) as Json,
+          members: [...r.members.values()].map(m => ({ id: m.session.id, seat: m.seat, joinedAt: m.joinedAt, name: m.name, meta: json(m.meta),
+            data: json(save.member?.(m) ?? null) as Json })) });
+      } catch (e) { this.report(e); }
+    }
+    this.rooms.clear(); this.bySession.clear();
+    return { v: 1, rooms };
+  }
+  /** Take over the rooms another process suspended, after `server.restore()` and before `listen()`. `load.room` runs
+   * first, then `load.member` for each player whose session was restored: set `room.data` and `member.data` there.
+   * Everyone starts out disconnected and not ready; `onReconnect` runs as each comes back. A room that can't be loaded
+   * is reported and closed. Returns how many rooms were restored. */
+  restore(saved: SavedLobby, load: { room?: (room: Room, data: Json) => void; member?: (member: Member, data: Json) => void } = {}): number {
+    if (this.rooms.size) throw new Error('Restore rooms once, before listen()');
+    if (saved?.v !== 1 || !Array.isArray(saved.rooms)) throw new Error('Invalid saved lobby');
+    const now = Date.now();
+    for (const r of saved.rooms) {
+      const room = new Room(this, r.code, r.mode, r.visibility, r.maxMembers, r.meta, r.createdAt);
+      room.phase = r.phase; this.rooms.set(room.code, room);
+      try {
+        const data = new Map<Member, Json>();
+        for (const e of r.members) {
+          const session = this.server.sessions.get(e.id); if (!session) continue;
+          const m: Member = { session, room, seat: e.seat, joinedAt: e.joinedAt, name: e.name, ready: false, connected: false, disconnectedAt: now, meta: e.meta, data: undefined };
+          room.members.set(e.id, m); this.bySession.set(e.id, m); data.set(m, e.data);
+        }
+        room.host = room.hostBefore = room.members.get(r.host ?? '') ?? null; if (!room.host) this.pickHost(room);
+        if (!room.members.size) room.emptySince = now - (r.emptyFor ?? 0);
+        load.room?.(room, r.data);
+        for (const [m, d] of data) load.member?.(m, d);
+      } catch (e) { this.report(e); this.closeRoom(room, 'closed'); }
+    }
+    return this.rooms.size;
+  }
   private attach(s: GameSession, resumed: boolean) {
     s.onEvent = data => this.event(s, data);
     s.onState = state => {
@@ -140,6 +192,8 @@ export class Lobby {
       m.connected = true; m.disconnectedAt = 0;
       // with everyone gone the host fell back to a disconnected member: the first one back takes it
       if (!m.room.host?.connected) this.pickHost(m.room);
+      // a restart drops everyone at once, and whose browser is back first is chance: the host gets it back
+      if (m.room.hostBefore === m) { m.room.host = m; m.room.hostBefore = undefined; }
       // back unready (a drop clears ready): a countdown that started without them waits for them, as for a join
       if (!m.ready) this.cancelCountdown(m.room);
       this.safe(() => this.onReconnect(m.room, m)); this.changed(m.room);

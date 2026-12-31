@@ -149,7 +149,7 @@ export class GameClient {
   }
   private lost(info: { pendingEvents: number; reason: string }) {
     for (const f of this.listeners.lost) try { f(info); } catch (e) { this.report(e); }
-    this.onSessionLost(info);
+    try { this.onSessionLost(info); } catch (e) { this.report(e); }
   }
   /** Which path state messages take right now. */
   get transport(): Transport { return this.status !== 'online' ? 'none' : this.endpoint.fastTransport ?? 'ws'; }
@@ -159,11 +159,15 @@ export class GameClient {
     if (t === 'wt') this.wtFailures = 0;
     if (t !== this.lastTransport) { this.lastTransport = t; try { this.onTransport(t); } catch (e) { this.report(e); } }
   }
-  private report(error: unknown) { this.onError(error instanceof Error ? error : new Error(String(error))); }
+  private report(error: unknown) {
+    try { this.onError(error instanceof Error ? error : new Error(String(error))); }
+    catch { /* a diagnostics callback must not break the session */ }
+  }
   private setStatus(s: ClientStatus) {
     if (s === this.status) return;
     if (s !== 'online') for (const receiver of this.stateReceivers.values()) receiver.disconnect();
-    this.status = s; this.onStatus(s); this.noteTransport();
+    this.status = s; try { this.onStatus(s); } catch (e) { this.report(e); }
+    this.noteTransport();
     if (s === 'online') for (const w of this.waiters.splice(0)) w.resolve();
     else if (s === 'lost' || s === 'closed') for (const w of this.waiters.splice(0)) w.reject(new Error(`Session ${s}`));
   }
@@ -203,8 +207,9 @@ export class GameClient {
         else if (typeof ev.data === 'string') this.message(ev.data, ws);
       } catch (error) { this.report(error); ws.close(4004, 'protocol'); }
     };
-    ws.onerror = () => {}; // close/retry is the single failure path
-    ws.onclose = ev => {
+    // close/retry is the single failure path. Node 22.23's own WebSocket reports a refused connection and never closes
+    ws.onerror = () => { setTimeout(() => { if (this.socket === ws && ws.readyState === 0) closed({ code: 1006, reason: '' }); }); };
+    const closed = ws.onclose = (ev: { code: number; reason: string }) => {
       if (generation !== this.generation) return;
       // (the clock is kept: a resumed session talks to the same server process, so the same clock; see the welcome)
       this.socket = undefined; this.endpoint.detach(); this.stopRtc(false); this.stopWt(false); this.pendingPings.clear();
@@ -212,7 +217,10 @@ export class GameClient {
         if ([1002, 1008, 4001, 4002, 4004].includes(ev.code)) {
           this.stopped = true; clearInterval(this.pumpTimer); clearTimeout(this.retryTimer); this.setStatus('lost');
           this.lost({ pendingEvents: this.endpoint.events.size, reason: ev.reason || `connection rejected (${ev.code})` });
-        } else { this.setStatus('connecting'); this.retry(); }
+        } else {
+          if (ev.code === 1013 && ev.reason === 'rate') this.report(new Error('The server closed the connection for sending too much at once; resuming'));
+          this.setStatus('connecting'); this.retry();
+        }
       }
     };
   }
@@ -241,7 +249,7 @@ export class GameClient {
         get open() { return ws.readyState === 1; }, get bufferedAmount() { return ws.bufferedAmount; },
         send(data) { if (ws.readyState !== 1) return false; ws.send(typeof data === 'string' ? data : data.slice().buffer); return true; },
         close() { ws.close(); },
-      }, m.b);
+      }, m.b, 'ping');
       // a new session may be a new server (restarted, so a new clock): start the estimate over; a resumed one keeps it.
       // Either way a burst of pings, for whatever the network is now.
       if (!m.resumed) this.clock.reset();
@@ -250,7 +258,8 @@ export class GameClient {
       this.lastPing = -Infinity; this.burstLeft = this.options.syncPings ?? 8; this.setStatus('online');
       const info = { id: this.id, resumed: m.resumed };
       for (const f of this.listeners.session) try { f(info); } catch (e) { this.report(e); }
-      this.onSession(info); this.rtcFailures = 0; this.rtcRetryAt = performance.now();
+      try { this.onSession(info); } catch (e) { this.report(e); }
+      this.rtcFailures = 0; this.rtcRetryAt = performance.now();
       this.pump(); return;
     }
     if (m.e !== this.epoch || this.status !== 'online') return;
