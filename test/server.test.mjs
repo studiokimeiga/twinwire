@@ -472,3 +472,28 @@ test('a client callback that throws is reported and does not end the session', a
     }
   } finally { await s.server.close(); }
 });
+test('what one tick sends on a connection leaves in one write, and large states are not held back for it', async () => {
+  let session; const got = [];
+  const s = await setup({ probeMs: 0, pumpHz: 10, endpoint: { bytesPerSecond: 4e6, burstBytes: 4e6 }, onSession: x => { session = x; } });
+  let writes = 0;
+  s.server.httpServer.on('connection', raw => {
+    for (const name of ['_write', '_writev']) { const own = raw[name]; raw[name] = function (...args) { writes++; return own.apply(this, args); }; }
+  });
+  const c = client(s.url); c.onState = m => got.push(m.data.length);
+  const burst = async bytes => {
+    await sleep(150); got.length = writes = 0;
+    for (let stream = 0; stream < 8; stream++) session.sendState(stream, new Uint8Array(bytes));
+    session.flush(); const now = got.length + writes; await until(() => got.length === 8);
+    return { now, writes };
+  };
+  try {
+    c.connect(); await until(() => c.status === 'online' && session);
+    const small = await burst(100);
+    assert.equal(small.now, 0, 'nothing is written until the running code is done');
+    assert.ok(small.writes <= 3, `eight states took ${small.writes} writes`);
+    // 8 x 30 KB is past the 64 KiB backpressure limit, but the kernel takes it all: nothing is falling behind
+    const congested = session.endpoint.stats.congested;
+    session.sendState(9, new Uint8Array(1)); await burst(30_000);
+    assert.equal(session.endpoint.stats.congested, congested, 'a full batch is written, not mistaken for a slow socket');
+  } finally { c.close(); await s.server.close(); }
+});
