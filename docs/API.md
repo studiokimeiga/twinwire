@@ -246,6 +246,47 @@ await server.listen();
 | `broadcast(room, json)` | To every session that said hello with that `room`. |
 | `metrics()` | Sessions, connections, wt/rtc/ws counts, bytes, pending events, protocol errors. For `/health`. |
 | `addressOf(req)` | The address the limits use. |
+| `suspend(save?)` / `restore(saved, load?)` | Hand every session to the next process ([below](#restarting-without-losing-players)). |
+| `clientTime(time?)` | A `performance.now()` time as `client.clock.serverTime()` gives it. They differ only after `restore`. |
+
+### Restarting without losing players
+
+```js
+import { createGameServer, Lobby, saveHandover, takeHandover } from 'twinwire/server';
+// starting
+const saved = await takeHandover('./players.json');          // null the first time; the file is removed
+if (saved) {
+  server.restore(saved.sessions, (session, data) => { session.data = data; });
+  lobby.restore(saved.lobby, {                               // with a Lobby
+    room: (room, data) => { room.data = loadWorld(data); },
+    member: (member, data) => { member.data = data; },
+  });
+}
+await server.listen();
+// stopping
+process.once('SIGTERM', async () => {
+  const sessions = server.suspend(session => session.data);  // both in the same tick: sessions and world match
+  const rooms = lobby.suspend({ room: room => saveWorld(room.data), member: member => member.data });
+  await saveHandover('./players.json', { sessions, lobby: rooms });
+  await server.close(); process.exit(0);
+});
+```
+
+Players keep their session, seat, room and host, and reliable events in flight arrive once. Browsers reconnect by
+themselves, clients from before this feature included. Save what your handlers need to carry on, such as the last input
+applied (`InputInbox.applied`): events your handler already received are not sent again.
+
+- **For stops you choose** (a deploy, a restart). A crash, a power cut or `kill -9` saves nothing, and players start new
+  sessions. An old file is worthless, which is why `takeHandover` removes it.
+- `suspend` is final: afterwards call only `close()`. `restore` comes before `listen()`, on a server with no sessions, and
+  the new process must be reachable at the same address.
+- Players who were connected get the full `resumeGraceMs` after the restart; those already gone keep what was left.
+- The file holds what your game saves, player addresses and hashes of the resume tokens, never the tokens or `auth`. It is
+  readable only by its owner. `session.hello` is null until the player is back.
+- After a restore, put times into your own messages with `server.clientTime(t)`. States and the lobby countdown are
+  converted for you. A running countdown is cancelled, and members come back unready.
+- `EventServer` has the same pair, with channels (and their rooms) in place of sessions. The Worker host has none:
+  Cloudflare gives a Durable Object no chance to save before it is replaced.
 
 ## Lobby
 
@@ -408,10 +449,11 @@ maxMs)`. Lateness is a time-decayed histogram (half-life 2 s), so its memory doe
 arrive; `latenessMs` is the covered percentile. Mark teleports as `discontinuity`. With `endpoint: { lateStates:
 'deliver' }`, a snapshot overtaken by a newer one still arrives (`late: true`) and can fill its place in the timeline.
 
-**The server clock** is the server process's `performance.now()`: it starts near zero and restarts with the process.
+**The server clock** is the server process's `performance.now()`: it starts near zero and restarts with the process,
+unless the new process [restored](#restarting-without-losing-players) the sessions, which carries the clock on.
 For wall-clock time (a time of day), add `performance.timeOrigin` on the server and send it. The client's estimate is
 kept through a dropped connection (a resumed session talks to the same process, so the same clock) and starts over with
-a new session (`onSession` with `resumed: false`, which is also what a restarted server gives). Until the first sync,
+a new session (`onSession` with `resumed: false`, which is also what a server restarted without `restore` gives). Until the first sync,
 `clock.synced` is false and `serverTime()` is the page's own time: hold playback until synced, and reset your
 playback (`playback.reset()`, the timelines) in `onSession` when `resumed` is false. `receiveState` handles this lifecycle
 and the fresh-data gate when given a playback and a reset callback. `AdaptivePlayback` also starts over

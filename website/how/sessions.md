@@ -114,5 +114,9 @@ The server acknowledges an event when your `onEvent` callback returns without th
 commit. For purchases and transfers, give each action an id, store it with its result, and reply with success or
 failure, so a replayed action is recognised rather than applied twice.
 
-Sessions live in the server's memory. A server restart loses them, so a deploy should expect every player to start a
-new session, and your game should be able to send a full state to a fresh client.
+## Server restarts
+
+Sessions live in the server's memory. For a deploy, [hand them over](/reference/api/server#restarting-without-losing-players):
+the old process saves them as it stops, the new one restores them before it listens, and players carry on in their seats.
+A crash saves nothing and everyone starts a new session, so your game should still be able to send a full state to a
+fresh client.

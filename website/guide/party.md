@@ -12,6 +12,7 @@ npm install && npm run build
 npm run example          # http://127.0.0.1:8790 in two tabs
 RTC=1 npm run example    # with WebRTC datagrams (needs node-datachannel)
 HOST=0.0.0.0 npm run example   # phones on your network too
+HANDOVER=./party.json npm run example   # stop and start the server: players stay in the game
 ```
 
 ## What both sides share

@@ -66,7 +66,9 @@ Serve it behind TLS, allow the configured UDP port through the relevant firewall
 
 ## Resource and security operations
 
-Run the process as a dedicated unprivileged user. Restrict writable paths; back up durable game data separately. Process restart loses the transport's in-memory sessions/outboxes, so the app must implement full resync and action idempotency across restarts. Database-backed transport resumption is not implemented.
+Run the process as a dedicated unprivileged user. Restrict writable paths; back up durable game data separately.
+
+A planned restart can hand sessions and undelivered events to the next process (`server.suspend` and `restore`, see [API.md](API.md#restarting-without-losing-players)): let the old process finish stopping before the new one starts, and allow it a few seconds (`TimeoutStopSec` in systemd). Keep the file private and on a disk both processes can reach. A crash still loses the in-memory sessions/outboxes, so the app must implement full resync and action idempotency anyway. Database-backed transport resumption is not implemented.
 
 Per-IP connection limits use the actual TCP peer address. Behind Caddy, all peers may be attributed to the proxy. Set an appropriate cap and rate limit at the proxy; never blindly trust client-supplied `X-Forwarded-For` headers.
 
