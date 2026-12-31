@@ -27,6 +27,7 @@ export function cloudflareTurn(o: { keyId: string; apiToken: string; ttlSeconds?
       try {
         const res = await get(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(o.keyId)}/credentials/generate-ice-servers`, {
           method: 'POST', headers: { Authorization: `Bearer ${o.apiToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl }),
+          signal: AbortSignal.timeout(10_000),   // (every player waits on this one request: it must end)
         });
         if (!res.ok) throw new Error(`Cloudflare TURN ${res.status}`);
         const body = await res.json() as { iceServers?: unknown };

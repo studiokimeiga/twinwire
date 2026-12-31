@@ -27,7 +27,7 @@ await server.listen();   // resolves with the port
 | `port`, `host`, `path` | 0, `127.0.0.1`, `/connect` | Where to listen, and the WebSocket path |
 | `rtc` | none | A WebRTC factory, usually `createNativeRtcFactory(...)`. Without it: WebSocket only |
 | `webtransport` | none | Optional authenticated HTTP/3 host from `createWebTransportHost(...)`; [deployment requirements](/reference/api/transports#optional-webtransport-fast-path) |
-| `iceServers` | `[]` | An array, or `(session) => array \| Promise`, sent in each welcome |
+| `iceServers` | `[]` | An array, or `(session) => array \| Promise`, sent in each welcome. A lookup over 2 s is reported and skipped |
 | `authenticate` | | `({ room, auth, resuming, ip }) => subject \| null`. Return a stable account subject, or null to refuse. Checked again on resume, and a resumed session must have the same subject |
 | `trustProxy` | false | Take the client address from the last `X-Forwarded-For` hop when the peer is a local proxy |
 | `resumeGraceMs` | 90 000 | How long a dropped session (and its lobby seat) waits |
@@ -36,7 +36,7 @@ await server.listen();   // resolves with the port
 | `handshakeTimeoutMs` | 5 000 | A connection that hasn't said hello by then is closed |
 | `maxSessions`, `maxConnections`, `maxPerIp` | 256, 512, 32 | Sessions (connected or waiting to resume), sockets, and sockets per address. When the sessions are full, a new player replaces the one that has waited longest to resume (with an `expire`), so only connected sessions can fill a server |
 | `maxSessionsPerIp` | `maxPerIp` | Sessions per address. At the limit a new one replaces that address's longest-disconnected session, so one address can't fill the table |
-| `rateLimit` | `{ messages: 300, bytes: 256 KiB }` | Per connection, per second, both transports together |
+| `rateLimit` | `{ messages: 300, bytes: 256 KiB }` | Per connection, per second, both transports together. Going over closes the connection and the client resumes; the fourth time in a minute ends the session |
 | `allowImpairment` | false | Honour a client's `impair` request. Development only |
 | `endpoint` | | [Endpoint options](#endpoint-options) for every session |
 | `onSession(session, resumed)`, `onDisconnect(session)`, `onExpire(session)` | | Lifecycle callbacks; `on()` adds more listeners |
@@ -151,6 +151,7 @@ on `maxStateBytes`.
 | `bytesPerSecond`, `burstBytes` | 32 KiB, max(rate / 2, 16 KiB) | Budget for states and events. A message bigger than the burst goes once the bucket is full |
 | `stateBudgetShare` | 0.5 | Protected state share while both classes are busy; idle credit is borrowed. Strictly between 0 and 1 |
 | `maxBufferedBytes` | 64 KiB | Socket backpressure |
+| `maxQueueMs` | 100 | How long states may queue in the network, beyond the path's own round trip, before new ones wait and replace each other. `Infinity` turns it off |
 | `maxStateBytes` | 64 KiB | Largest state (at most 256 KiB) |
 | `datagramStateBytes` | 8 KiB | Bigger states use the WebSocket even when datagrams are up |
 | `datagramEvents` | true | Mirror events on the datagram path |

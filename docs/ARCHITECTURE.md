@@ -68,8 +68,22 @@ the datagram path, and anything over `datagramStateBytes` (8 KiB) goes on the We
 snapshot can't be lost piecewise.
 
 Sending is not delivering. Make each payload self-contained or a delta against a snapshot the receiver
-**acknowledged** (`ack: true`, `SnapshotHistory`). The WebSocket fallback can't drop queued bytes the way UDP does;
-coalescing and the buffer limit keep that backlog short.
+**acknowledged** (`ack: true`, `SnapshotHistory`). The WebSocket fallback can't drop queued bytes the way UDP does,
+and a data channel's congestion control queues them too. On a link slower than the game, that queue is what makes a
+state old, and `bufferedAmount` doesn't show it: the kernel, SCTP and routers have already taken the bytes.
+
+So each path is measured (`src/core/congestion.ts`). While states flow, a small message the peer echoes at once (`ping`,
+`probe`, or a datagram probe) follows them: every 4 KB or 250 ms on a healthy path (500 ms for a trickle such as
+inputs), and every 100 ms once an echo is late or states are held. Its echo confirms everything sent before it,
+and the time it took beyond the path's own round trip is time spent queued. When three in a row are more than
+`maxQueueMs` late, states wait in the endpoint and coalesce, and only about what the path delivers in a round trip
+goes in flight. The path is then emptied once and measured again: if it is just as slow, the delay belongs to the
+route or to someone else's traffic, and states go on at full rate. An echo that is overdue holds states at once, so a
+frozen connection doesn't build a backlog. When a datagram path fails, the WebSocket starts with its limit: it is most
+likely the same slow link. Events and control messages are never held, a state is never held while no
+other is in flight, and nothing is held before a peer has echoed once. This shortens the queue a game causes; it can't
+make a slow link carry more, or remove delay that comes from elsewhere. Heavy jitter (round trips swinging by several
+hundred ms) can look like a queue and lower the state rate.
 
 ### Acknowledged events
 

@@ -19,6 +19,7 @@ export class GameSession {
   rttMs: number | null = null;
   /** The lowest round trip measured on the current connection: the path without queueing delay. */
   minRttMs: number | null = null;
+  private overruns: number[] = [];
   private probeN = 0;
   private probeSentAt = -Infinity;
   private probePending = false;
@@ -52,6 +53,13 @@ export class GameSession {
     this.minRttMs = this.minRttMs === null ? rtt : Math.min(this.minRttMs, rtt);
     this.rttMs = this.rttMs === null ? rtt : this.rttMs + (rtt - this.rttMs) * 0.25;
     return true;
+  }
+  /** @internal The close code for a connection that exceeded its rate limit. A network that stalls and then delivers its
+   * backlog at once looks like a flood, so the first few in a minute only cost the connection (1013: the client comes
+   * back and resumes, and whatever wasn't acknowledged is replayed). A session that keeps at it is refused (1008). */
+  overRate(now: number): 1013 | 1008 {
+    this.overruns = this.overruns.filter(at => now - at < 60_000); this.overruns.push(now);
+    return this.overruns.length > 3 ? 1008 : 1013;
   }
   /** @internal A new connection is a new path: its round trips start over. */
   resetRtt(): void { this.rttMs = this.minRttMs = null; this.probePending = false; this.probeSentAt = -Infinity; }
