@@ -3,8 +3,9 @@
 Measured on 2026-12-30 with [tools/rivals](../tools/rivals/README.md), which describes the scenarios, how each stack is set
 up and why. The benchmark comes from the Twinwire project itself, so it isn't independent.
 
-- Twinwire commit `7660f8e`. **This is not a released version**: its `package.json` still says 3.3.0, but it contains the
-  slow-link change listed under "Unreleased" in the changelog. The others are released versions.
+- Twinwire commit `7660f8e`. **This is 3.3.0 plus the slow-link change that 3.4.0 contains.** 3.4.0 also sends each
+  tick in one write and can hand sessions over through a restart; it was not measured here. The others are released
+  versions.
 - twinwire 3.3.0, node-datachannel (Twinwire) 0.33.4, @colyseus/core 0.18.31, @colyseus/schema 5.0.53, @colyseus/sdk 0.18.11, @colyseus/ws-transport 0.18.6, @geckos.io/client 3.1.0, @geckos.io/server 3.1.0, socket.io 4.8.4, socket.io-client 4.8.4, node-datachannel (geckos.io) 0.32.1.
 - Node v22.24.0, Linux 6.18.44, 4 cores of an Intel Xeon at 2.30 GHz, TCP cubic. Node clients on the same machine.
 - 263 runs and 66 more for the checks at the end. None failed and no stack reported an error. Raw numbers: [rivals.json](rivals.json),
