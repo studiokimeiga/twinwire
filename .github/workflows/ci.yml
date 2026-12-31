@@ -170,6 +170,8 @@ jobs:
       - run: RTC=0 npm run test:browser
       - run: npm run test:example
       - run: RTC=1 npm run test:example
+      - if: matrix.engine != 'firefox'   # (phones run Chrome or Safari)
+        run: npm run test:phone-page && RTC=1 npm run test:phone-page
       - uses: actions/upload-artifact@v7
         if: always()
         with:

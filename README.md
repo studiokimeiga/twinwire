@@ -80,6 +80,8 @@ board is usable. See [snapshot recovery](docs/API.md#snapshot-recovery) before a
   http://127.0.0.1:8790 in two tabs (`RTC=1` for WebRTC).
 - **[`examples/arena`](examples/arena)**: the transport on its own, with live numbers (path, RTT, bytes).
   `npm run demo`.
+- **[`examples/phone-test`](examples/phone-test)**: a page that measures recovery on a real phone while you switch
+  networks, lock it or lose signal, and writes a report. `npm run phone-test`.
 
 The 2.1 release is used in **CS2**, **[kimu.nyc](https://kimu.nyc)** and **[Nocturne Keep](https://nocturnekeep.com)**: co-op story, maker rooms and a roguelike played
 together, with the game's own code running each room's world on a $5 server.
