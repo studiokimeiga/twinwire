@@ -5,7 +5,7 @@ name: pages
 on:
   push:
     branches: [main]
-    paths: ['website/**', 'examples/starter/**', 'package.json', 'src/**', '.github/workflows/pages.yml']
+    paths: ['website/**', 'examples/starter/**', 'package.json', 'src/**', 'CHANGELOG.md', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read

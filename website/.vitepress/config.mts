@@ -55,6 +55,8 @@ export default defineConfig({
   },
   markdown: {
     theme: { light: 'min-light', dark: 'tokyo-night' },
+    // %TWINWIRE_VERSION% in a page is the version it was built from, code blocks included
+    config: md => { md.core.ruler.before('normalize', 'version', state => { state.src = state.src.replaceAll('%TWINWIRE_VERSION%', version); }); },
   },
   vite: {
     // The one Node global in the server code the demos run in the page.

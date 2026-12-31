@@ -38,7 +38,7 @@ The modes describe how messages behave. The transport is the path carrying them.
 | Reliable events | Delivers actions in order, acknowledges them and replays unacknowledged events after reconnecting | WebSocket, with copies racing on the selected proven datagram path |
 | Replaceable state | Sends the latest movement or world snapshot, coalescing and expiring older updates | Proven WebRTC or WebTransport datagrams, with WebSocket fallback |
 
-**WebTransport support is optional and available in 3.0.** It adds an HTTP/3 QUIC datagram path alongside WebRTC.
+**WebTransport support is optional.** It adds an HTTP/3 QUIC datagram path alongside WebRTC.
 Configure a compatible Node host with a trusted TLS certificate and UDP routing. Each connection needs browser
 support and two-way probe replies before Twinwire selects that path. Browsers without it continue with WebRTC
 or WebSocket; the Worker host and live starter use WebSocket.
