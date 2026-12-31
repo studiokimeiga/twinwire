@@ -1,4 +1,38 @@
-# Validation status: 3.3.0 (2026-12-27)
+# Validation status: 3.4.0 (2026-12-31)
+
+Wire generation 5 is unchanged. This release keeps states fresh on connections slower than the game, keeps sessions
+through network stalls, hands sessions and lobbies over through a planned server restart, and sends everything one tick
+produces for a player in one write. Each fix has a regression test that fails without it.
+
+The [PR run at 74f8cc6](https://github.com/studiokimeiga/twinwire/actions/runs/52690949331) tested the released code: the
+three merged pull requests give main the same tree. It passed core Node 22/24 (including native RTC and Worker), the
+starters, Chromium/Firefox/WebKit browsers and WebTransport, and both 10-minute lifecycle soaks. The core Node 22 log
+records **314 of 314 tests passed, 0 skipped**. The WebTransport soak job was skipped by its configured condition. Only
+the version number, changelog heading and this record changed after that.
+
+The release candidate was exported to a clean directory, with `npm ci`, on Linux and Node 22.24. On that copy the build,
+314 of 314 tests, `test:native` and `test:worker` pass, `npm audit` reports no findings, and `npm pack --dry-run` contains
+150 files: `dist`, docs, README, CITATION.cff, SUPPORT.md, LICENSE and the changelog.
+
+- **Mixed versions.** The published 3.3.0 and this candidate were run together over WebSocket, each as the server and as
+  the client. After a dropped socket the same session resumed, and all 89 events in each direction arrived once, in order.
+- **Restart.** The party example was stopped with SIGTERM and started again as a real process, with six players on the
+  published 3.3.0 client. All kept their session and seat. With the server away for 1.1 s the longest pause was 2.6 s.
+- **Slow link.** On a link shaped to 96 kbit/s on Linux, 500-byte snapshots at 30 Hz had a median age of 0.11 to 0.19 s.
+  With 3.3.0 they fell up to 4.1 s behind. Measured on the branch with that fix, before the other two changes.
+- **CPU.** In the comparison benchmark (50 players at 20 Hz, 12 interleaved runs) 3.3.0 used 1.02 times the CPU of 2.3.0,
+  and so did the slow-link fix with batched writes. Without batching the fix took it to 1.14. Measured before the restart
+  support was added.
+
+Known issue, not new: a Node process that used `node-datachannel` sometimes doesn't exit by itself after `close()`. With
+6 to 16 copies of `test:native` running at once it happened in 5 of 82 runs of this candidate and 2 of 82 of the published
+3.3.0. No JavaScript timer, socket or peer connection was left; only the native library's threads were. Call
+`process.exit()` after `close()`, as the examples do.
+
+No 60-minute soak, real-phone, cellular or production acceptance run was made for this release. The slow link had no
+packet loss or added latency. The game-specific release checklist still applies.
+
+## Validation status: 3.3.0 (2026-12-27)
 
 Wire generation 5 is unchanged. This release adds `CommandPacer` and `planFixedTicks` as genre-independent,
 browser-safe netcode helpers, without changing `FixedStepper` or existing transport/session behavior.
