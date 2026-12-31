@@ -23,5 +23,6 @@ export function randomUUID(): string {
   const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
+export function createHash(): never { throw new Error('Sessions are not handed over in the page'); }
 export function createHmac(): never { throw new Error('TURN credentials are minted on the server, not in the page'); }
-export default { randomBytes, randomInt, randomUUID, createHmac };
+export default { randomBytes, randomInt, randomUUID, createHash, createHmac };

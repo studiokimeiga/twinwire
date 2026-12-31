@@ -96,3 +96,15 @@ test('Worker socket adapter: a full host expires the longest-waiting session for
   assert.notEqual(blocked.status,'online');assert.equal(s.host.sessions.size,2);assert.deepEqual(expired,held);
  }finally{await s.close();}
 });
+test('Worker socket adapter: a burst over the rate limit resumes the session; one that keeps at it is refused',async()=>{
+ const got=[];const s=await setup({resumeGraceMs:5000,rateLimit:{messages:80},onSession(session,resumed){if(!resumed)session.onEvent=d=>got.push(d);}});
+ const c=s.client();let lost;c.onSessionLost=info=>lost=info;c.connect();
+ try{
+  await c.whenOnline();const id=c.id;for(let n=0;n<150;n++)c.sendEvent(n);
+  await until(()=>got.length===150);assert.deepEqual(got,Array.from({length:150},(_,n)=>n));
+  assert.equal(c.id,id);assert.equal(lost,undefined);assert.ok(s.host.stats.rateLimited>=1);
+  const flood=setInterval(()=>{try{for(let i=0;i<100;i++)c.sendEvent(0);}catch{/* outbox full */}},5);
+  try{await until(()=>lost,5000);}finally{clearInterval(flood);}
+  assert.equal(lost.reason,'rate');assert.equal(s.host.stats.rateLimited,4);
+ }finally{await s.close();}
+});

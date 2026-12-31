@@ -7,7 +7,9 @@ const ORIGIN = 'https://play.twinwire.example';
 export const LIVE_URL = 'wss://play.twinwire.example/connect';
 
 type Listener = (...args: unknown[]) => void;
-interface Req { headers: Record<string, string>; socket: { remoteAddress: string } }
+interface Req { headers: Record<string, string>; socket: typeof RAW & { remoteAddress: string } }
+// The server holds a tick's messages in the TCP socket and lets them go together. There is no TCP here, so they just go.
+const RAW = { cork() {}, uncork() {}, writableLength: 0 };
 
 export interface LiveEvent { t: number; kind: 'attempt' | 'refused' | 'open' | 'close'; conn: number; code?: number }
 
@@ -55,7 +57,7 @@ export class LiveNet {
       if (b.readyState !== 0) return;
       if (this.offline_) { this.note({ kind: 'refused', conn: b.id }); b.closed(1006, ''); return; }
       const s = new ServerSocket(this, b); b.peer = s; this.sockets.add(b);
-      this.accept?.(s, { headers: { origin: ORIGIN }, socket: { remoteAddress: '203.0.113.' + (b.id % 250) } });
+      this.accept?.(s, { headers: { origin: ORIGIN }, socket: { ...RAW, remoteAddress: '203.0.113.' + (b.id % 250) } });
       setTimeout(() => { if (b.readyState === 0) { b.readyState = 1; this.note({ kind: 'open', conn: b.id }); b.onopen?.(new Event('open')); } }, this.delay());
     }, this.delay());
   }

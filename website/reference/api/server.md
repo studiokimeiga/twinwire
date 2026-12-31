@@ -27,7 +27,7 @@ await server.listen();   // resolves with the port
 | `port`, `host`, `path` | 0, `127.0.0.1`, `/connect` | Where to listen, and the WebSocket path |
 | `rtc` | none | A WebRTC factory, usually `createNativeRtcFactory(...)`. Without it: WebSocket only |
 | `webtransport` | none | Optional authenticated HTTP/3 host from `createWebTransportHost(...)`; [deployment requirements](/reference/api/transports#optional-webtransport-fast-path) |
-| `iceServers` | `[]` | An array, or `(session) => array \| Promise`, sent in each welcome |
+| `iceServers` | `[]` | An array, or `(session) => array \| Promise`, sent in each welcome. A lookup over 2 s is reported and skipped |
 | `authenticate` | | `({ room, auth, resuming, ip }) => subject \| null`. Return a stable account subject, or null to refuse. Checked again on resume, and a resumed session must have the same subject |
 | `trustProxy` | false | Take the client address from the last `X-Forwarded-For` hop when the peer is a local proxy |
 | `resumeGraceMs` | 90 000 | How long a dropped session (and its lobby seat) waits |
@@ -36,7 +36,7 @@ await server.listen();   // resolves with the port
 | `handshakeTimeoutMs` | 5 000 | A connection that hasn't said hello by then is closed |
 | `maxSessions`, `maxConnections`, `maxPerIp` | 256, 512, 32 | Sessions (connected or waiting to resume), sockets, and sockets per address. When the sessions are full, a new player replaces the one that has waited longest to resume (with an `expire`), so only connected sessions can fill a server |
 | `maxSessionsPerIp` | `maxPerIp` | Sessions per address. At the limit a new one replaces that address's longest-disconnected session, so one address can't fill the table |
-| `rateLimit` | `{ messages: 300, bytes: 256 KiB }` | Per connection, per second, both transports together |
+| `rateLimit` | `{ messages: 300, bytes: 256 KiB }` | Per connection, per second, both transports together. Going over closes the connection and the client resumes; the fourth time in a minute ends the session |
 | `allowImpairment` | false | Honour a client's `impair` request. Development only |
 | `endpoint` | | [Endpoint options](#endpoint-options) for every session |
 | `onSession(session, resumed)`, `onDisconnect(session)`, `onExpire(session)` | | Lifecycle callbacks; `on()` adds more listeners |
@@ -54,7 +54,37 @@ await server.listen();   // resolves with the port
 | `broadcast(room, json)` | An event to every session that said hello with that `room`. Returns `{ queued, rejected }` |
 | `metrics()` | Sessions, connections, how many on rtc, wt and ws, bytes each way, pending events, protocol errors, resumes, expiries. For `/health` |
 | `addressOf(req)` | The address the per-address limits use |
+| `suspend(save?)`, `restore(saved, load?)` | Hand every session to the next process, [below](#restarting-without-losing-players) |
+| `clientTime(time?)` | A `performance.now()` time as `client.clock.serverTime()` gives it; they differ only after `restore` |
 | `close()` | Close every connection and stop |
+
+### Restarting without losing players
+
+```js
+import { createGameServer, Lobby, saveHandover, takeHandover } from 'twinwire/server';
+// starting
+const saved = await takeHandover('./players.json');          // null the first time; the file is removed
+if (saved) {
+  server.restore(saved.sessions, (session, data) => { session.data = data; });
+  lobby.restore(saved.lobby, {                               // with a Lobby
+    room: (room, data) => { room.data = loadWorld(data); },
+    member: (member, data) => { member.data = data; },
+  });
+}
+await server.listen();
+// stopping
+process.once('SIGTERM', async () => {
+  const sessions = server.suspend(session => session.data);  // both in the same tick: sessions and world match
+  const rooms = lobby.suspend({ room: room => saveWorld(room.data), member: member => member.data });
+  await saveHandover('./players.json', { sessions, lobby: rooms });
+  await server.close(); process.exit(0);
+});
+```
+
+Players keep their session, seat, room and host, and reliable events in flight arrive once. It works for stops you
+choose: a crash or `kill -9` saves nothing. Save what your handlers need to carry on, such as the last input applied
+(`InputInbox.applied`), and put times into your own messages with `server.clientTime(t)`. The file holds hashes of the
+resume tokens, never the tokens. `EventServer` has the same pair; the Worker host has none.
 
 ## GameSession
 
@@ -151,6 +181,7 @@ on `maxStateBytes`.
 | `bytesPerSecond`, `burstBytes` | 32 KiB, max(rate / 2, 16 KiB) | Budget for states and events. A message bigger than the burst goes once the bucket is full |
 | `stateBudgetShare` | 0.5 | Protected state share while both classes are busy; idle credit is borrowed. Strictly between 0 and 1 |
 | `maxBufferedBytes` | 64 KiB | Socket backpressure |
+| `maxQueueMs` | 100 | How long states may queue in the network, beyond the path's own round trip, before new ones wait and replace each other. `Infinity` turns it off |
 | `maxStateBytes` | 64 KiB | Largest state (at most 256 KiB) |
 | `datagramStateBytes` | 8 KiB | Bigger states use the WebSocket even when datagrams are up |
 | `datagramEvents` | true | Mirror events on the datagram path |

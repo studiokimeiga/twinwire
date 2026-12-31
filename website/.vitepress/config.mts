@@ -59,6 +59,8 @@ export default defineConfig({
     config: md => { md.core.ruler.before('normalize', 'version', state => { state.src = state.src.replaceAll('%TWINWIRE_VERSION%', version); }); },
   },
   vite: {
+    // The one Node global in the server code the demos run in the page.
+    define: { 'process.nextTick': 'queueMicrotask' },
     resolve: {
       alias: [
         { find: /^twinwire\/browser$/, replacement: dist('browser/twinwire.mjs') },

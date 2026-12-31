@@ -66,9 +66,9 @@ validation record; they are not evidence of zero latency or perfect motion.
 
 ## Deployment boundaries
 
-The bundled Node server owns in-memory transport sessions. Persistence, account authentication, crash recovery
-and routing a resumed session to the same server belong to your deployment. A game can save and restore its
-world, but a process restart is not the same as resuming a live transport session.
+The bundled Node server owns in-memory transport sessions and can
+[hand them to the next process](/reference/api/server#restarting-without-losing-players) on a planned restart. Persistence,
+account authentication, crash recovery and routing a resumed session to the same server belong to your deployment.
 
 The separate [`twinwire/worker` host](/reference/api/worker) supports a long-lived Worker or Durable Object over WebSocket. Its transport tokens and replay queues remain in memory; it does not restore hibernated transports. Keep durable worlds and private seat authorization in the game, and explicitly recover a game seat after creating a new transport. Browser clients can be served from static hosts.
 
