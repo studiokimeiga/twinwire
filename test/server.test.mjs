@@ -418,3 +418,82 @@ test('a new session waiting on iceServers is not expired by the resume grace bef
     assert.equal(s.server.sessions.size, 1);
   } finally { c.close(); await s.server.close(); }
 });
+test('a burst over the rate limit costs the connection, not the session: it resumes and every event arrives once', async () => {
+  const got = []; let lost;
+  const s = await setup({ rateLimit: { messages: 40 }, onSession: (session, resumed) => { if (!resumed) session.onEvent = e => got.push(e); } });
+  const errors = [], c = client(s.url, { rtc: false }); c.onSessionLost = info => lost = info; c.onError = e => errors.push(e.message);
+  try {
+    c.connect(); await until(() => c.status === 'online'); const id = c.id;
+    for (let n = 0; n < 150; n++) c.sendEvent(n);   // what a stalled network delivers when it comes back
+    await until(() => got.length === 150);
+    assert.deepEqual(got, Array.from({ length: 150 }, (_, n) => n));
+    assert.equal(lost, undefined); assert.equal(c.id, id); assert.ok(s.server.stats.rateLimited >= 1 && s.server.stats.sessionResumes >= 1);
+    assert.match(errors.join(), /too much at once/);
+  } finally { c.close(); await s.server.close(); }
+});
+test('a session that keeps exceeding the rate limit is refused for good', async () => {
+  const s = await setup({ rateLimit: { messages: 20 } }), c = client(s.url); let lost, n = 0;
+  c.onSessionLost = info => lost = info;
+  const flood = setInterval(() => { try { for (let i = 0; i < 60; i++) c.sendEvent(n++); } catch { /* outbox full */ } }, 5);
+  try {
+    c.connect(); await until(() => lost, 5000);
+    assert.equal(lost.reason, 'rate'); assert.equal(s.server.stats.rateLimited, 4); assert.equal(c.status, 'lost');
+  } finally { clearInterval(flood); c.close(); await s.server.close(); }
+});
+test('an iceServers lookup that never answers delays the join, and does not prevent it', async () => {
+  const s = await setup({ handshakeTimeoutMs: 600, iceServers: () => new Promise(() => {}) }), c = client(s.url);
+  try {
+    c.connect(); await until(() => c.status === 'online');
+    assert.equal(s.server.stats.connectionsAccepted, 1, 'the first connection made it');
+    assert.match(s.errors.join(), /iceServers took longer than/);
+  } finally { c.close(); await s.server.close(); }
+});
+test('cloudflareTurn limits its request in time, and asks again after a failure', async () => {
+  const { cloudflareTurn } = await import('../dist/server/index.js'); const signals = [];
+  const ice = cloudflareTurn({ keyId: 'k', apiToken: 't', fetch: async (_, init) => {
+    signals.push(init.signal); if (signals.length === 1) throw new DOMException('timed out', 'TimeoutError');
+    return { ok: true, json: async () => ({ iceServers: [{ urls: 'stun:stun.example' }] }) };
+  } });
+  await assert.rejects(ice(), /timed out/); assert.deepEqual(await ice(), [{ urls: 'stun:stun.example' }]);
+  assert.ok(signals.every(x => x instanceof AbortSignal));
+});
+test('a client callback that throws is reported and does not end the session', async () => {
+  const s = await setup();
+  try {
+    for (const name of ['onSession', 'onStatus', 'onTransport']) {
+      const errors = [], c = client(s.url); c.onError = e => errors.push(e.message);
+      c[name] = () => { throw new Error(`bug in ${name}`); };
+      c.connect(); await c.whenOnline(); await until(() => c.clock.synced);
+      assert.equal(c.status, 'online', name); assert.ok(errors.includes(`bug in ${name}`), name);
+      c.onError = () => { throw new Error('bug in onError'); }; c.simulateDrop();
+      await until(() => c.status !== 'online'); await until(() => c.status === 'online');
+      let lost = 0; c.on('lost', () => lost++); c.onSessionLost = () => { throw new Error('bug in onSessionLost'); };
+      s.server.endSession(s.server.sessions.get(c.id)); await until(() => lost === 1 && c.status === 'lost');
+    }
+  } finally { await s.server.close(); }
+});
+test('what one tick sends on a connection leaves in one write, and large states are not held back for it', async () => {
+  let session; const got = [];
+  const s = await setup({ probeMs: 0, pumpHz: 10, endpoint: { bytesPerSecond: 4e6, burstBytes: 4e6 }, onSession: x => { session = x; } });
+  let writes = 0;
+  s.server.httpServer.on('connection', raw => {
+    for (const name of ['_write', '_writev']) { const own = raw[name]; raw[name] = function (...args) { writes++; return own.apply(this, args); }; }
+  });
+  const c = client(s.url); c.onState = m => got.push(m.data.length);
+  const burst = async bytes => {
+    await sleep(150); got.length = writes = 0;
+    for (let stream = 0; stream < 8; stream++) session.sendState(stream, new Uint8Array(bytes));
+    session.flush(); const now = got.length + writes; await until(() => got.length === 8);
+    return { now, writes };
+  };
+  try {
+    c.connect(); await until(() => c.status === 'online' && session);
+    const small = await burst(100);
+    assert.equal(small.now, 0, 'nothing is written until the running code is done');
+    assert.ok(small.writes <= 3, `eight states took ${small.writes} writes`);
+    // 8 x 30 KB is past the 64 KiB backpressure limit, but the kernel takes it all: nothing is falling behind
+    const congested = session.endpoint.stats.congested;
+    session.sendState(9, new Uint8Array(1)); await burst(30_000);
+    assert.equal(session.endpoint.stats.congested, congested, 'a full batch is written, not mistaken for a slow socket');
+  } finally { c.close(); await s.server.close(); }
+});

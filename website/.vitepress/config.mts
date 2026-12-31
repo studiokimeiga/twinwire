@@ -57,6 +57,8 @@ export default defineConfig({
     theme: { light: 'min-light', dark: 'tokyo-night' },
   },
   vite: {
+    // The one Node global in the server code the demos run in the page.
+    define: { 'process.nextTick': 'queueMicrotask' },
     resolve: {
       alias: [
         { find: /^twinwire\/browser$/, replacement: dist('browser/twinwire.mjs') },
