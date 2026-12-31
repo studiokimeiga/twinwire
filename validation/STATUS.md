@@ -7,8 +7,12 @@ produces for a player in one write. Each fix has a regression test that fails wi
 The [PR run at 74f8cc6](https://github.com/studiokimeiga/twinwire/actions/runs/52690949331) tested the released code: the
 three merged pull requests give main the same tree. It passed core Node 22/24 (including native RTC and Worker), the
 starters, Chromium/Firefox/WebKit browsers and WebTransport, and both 10-minute lifecycle soaks. The core Node 22 log
-records **314 of 314 tests passed, 0 skipped**. The WebTransport soak job was skipped by its configured condition. Only
-the version number, changelog heading and this record changed after that.
+records **314 of 314 tests passed, 0 skipped**. The WebTransport soak job was skipped by its configured condition. After
+that only the version number, changelog heading, this record and the website's stand-in for a TCP socket changed.
+
+The website runs the server in the page on simulated sockets, which lacked the `cork()` that batched writes use. Its site
+check caught that on main before it was deployed. With the stand-in completed, all 37 site checks pass. Published packages
+are not affected: every connection in Node has it.
 
 The release candidate was exported to a clean directory, with `npm ci`, on Linux and Node 22.24. On that copy the build,
 314 of 314 tests, `test:native` and `test:worker` pass, `npm audit` reports no findings, and `npm pack --dry-run` contains
