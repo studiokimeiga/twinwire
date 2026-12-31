@@ -118,7 +118,8 @@ fingerprint verification on. `allowImpairment` is for development.
 
 ## Not here (yet)
 
-Multi-region routing, durable session storage across server restarts, rollback netcode, voice.
+Multi-region routing, sessions that survive a server crash (a planned restart hands them over, see API.md), rollback
+netcode, voice.
 
 ## Optional HTTP/3 path and independent resources
 
