@@ -1,7 +1,14 @@
 # Changelog
 
-## Unreleased
+## 3.4.0 (2026-12-31)
 
+- A server can be restarted without losing its players: `server.suspend()` and `lobby.suspend()` hand over sessions,
+  seats, rooms and undelivered events, and `restore()` takes them up in the next process (`saveHandover` and
+  `takeHandover` keep them in a file in between). Players see a short reconnect. Clients need no update. Crashes still
+  lose sessions.
+- A client that connects while the server is shutting down tries again. It was refused for good before.
+- Clients running in Node 22.23 try again at once when a server is unreachable. That version's built-in WebSocket
+  reports the failure without closing, which left them waiting for the heartbeat timeout. Browsers were not affected.
 - Fix states arriving seconds late on a connection slower than the game's traffic. `bufferedAmount` doesn't see what
   the kernel, SCTP and routers have queued, so latest-wins never applied: snapshots kept piling up in order (4 s behind
   after 15 s at 96 kbit/s, and growing). The endpoint now measures that queue on each path and, while it stands above
@@ -18,6 +25,8 @@
   `cloudflareTurn` limits its request to 10 seconds.
 - Fix a throw from the client's `onSession` or `onStatus` ending the session as a protocol error. These,
   `onSessionLost` and `onEventAck` are now reported to `onError` like the others, and a throwing `onError` is ignored.
+- The Node server sends everything one tick produces for a player in one write instead of one per message: about 10%
+  less CPU with 50 players and eight states per snapshot. Messages and their order are unchanged.
 - The starters use Twinwire 3.3.0 (they were still on 3.0.0).
 - No wire change: generation 5 is unchanged. The measurement uses the ping and probe messages every 3.x peer answers.
 

@@ -32,7 +32,8 @@ For named JSON APIs and retained room membership, start with [named channels](/r
   depends on them.
 - An event is acknowledged when your callback returns, not when a database commits. Give purchases an action id and
   make handlers idempotent.
-- Sessions live in the server's memory: a restart starts everyone on a new session.
+- Sessions live in the server's memory. A crash starts everyone on a new one; for a planned restart,
+  [hand them over](/reference/api/server#restarting-without-losing-players).
 
 [Optional WebTransport, bounded state tracing and independent HTTP resources](/reference/api/transports) explain
 the provider requirements, path selection, payload limits and measurement boundaries introduced in 3.0.

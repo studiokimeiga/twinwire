@@ -2,10 +2,11 @@
 // shared arena and chat. The server owns the world (it runs every move); each browser predicts its own player and
 // interpolates everyone else. Run: npm run build && node examples/party/server.mjs, then open http://127.0.0.1:8790 in
 // two tabs (or phones on your network with HOST=0.0.0.0). RTC=1 adds WebRTC datagrams (needs node-datachannel).
+// HANDOVER=./party.json keeps players, rooms and the game going when the server is stopped and started again.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGameServer, createNativeRtcFactory, Lobby } from 'twinwire/server';
+import { createGameServer, createNativeRtcFactory, Lobby, saveHandover, takeHandover } from 'twinwire/server';
 import { InputInbox, decodeInputs } from 'twinwire/netcode';
 import { move, spawn, inputCodec, encodeSnapshot, TICK_HZ, SNAP_HZ } from './shared.js';
 
@@ -77,6 +78,28 @@ setInterval(() => {
   }
 }, 1000 / TICK_HZ);
 
+// a deploy: the old process saves everyone on its way out, the new one takes them over before it listens
+const handover = process.env.HANDOVER, saved = handover ? await takeHandover(handover) : null;
+if (saved) {
+  server.restore(saved.sessions);
+  lobby.restore(saved.lobby, {
+    room: (room, tick) => { room.data = { tick, players: new Map() }; },
+    member: (m, d) => {
+      m.data = { x: d.x, y: d.y, seat: m.seat, inbox: new InputInbox(), last: { dx: 0, dy: 0 }, newest: d.applied };
+      m.data.inbox.applied = d.applied;            // the browser goes on counting its inputs from there
+      m.room.data.players.set(m.seat, m.data);
+    },
+  });
+}
+
 await server.listen();
 console.log(JSON.stringify({ ready: true, url: `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`, rtc: !!server.options.rtc }));
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { lobby.dispose(); await server.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, async () => {
+  if (handover) {
+    // both in one go, so that sessions and world match
+    const sessions = server.suspend(), rooms = lobby.suspend({
+      room: room => room.data.tick, member: m => ({ x: m.data.x, y: m.data.y, applied: m.data.inbox.applied }) });
+    await saveHandover(handover, { sessions, lobby: rooms });
+  } else lobby.dispose();
+  await server.close(); process.exit(0);
+});

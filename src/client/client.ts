@@ -207,8 +207,9 @@ export class GameClient {
         else if (typeof ev.data === 'string') this.message(ev.data, ws);
       } catch (error) { this.report(error); ws.close(4004, 'protocol'); }
     };
-    ws.onerror = () => {}; // close/retry is the single failure path
-    ws.onclose = ev => {
+    // close/retry is the single failure path. Node 22.23's own WebSocket reports a refused connection and never closes
+    ws.onerror = () => { setTimeout(() => { if (this.socket === ws && ws.readyState === 0) closed({ code: 1006, reason: '' }); }); };
+    const closed = ws.onclose = (ev: { code: number; reason: string }) => {
       if (generation !== this.generation) return;
       // (the clock is kept: a resumed session talks to the same server process, so the same clock; see the welcome)
       this.socket = undefined; this.endpoint.detach(); this.stopRtc(false); this.stopWt(false); this.pendingPings.clear();

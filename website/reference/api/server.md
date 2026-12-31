@@ -54,7 +54,37 @@ await server.listen();   // resolves with the port
 | `broadcast(room, json)` | An event to every session that said hello with that `room`. Returns `{ queued, rejected }` |
 | `metrics()` | Sessions, connections, how many on rtc, wt and ws, bytes each way, pending events, protocol errors, resumes, expiries. For `/health` |
 | `addressOf(req)` | The address the per-address limits use |
+| `suspend(save?)`, `restore(saved, load?)` | Hand every session to the next process, [below](#restarting-without-losing-players) |
+| `clientTime(time?)` | A `performance.now()` time as `client.clock.serverTime()` gives it; they differ only after `restore` |
 | `close()` | Close every connection and stop |
+
+### Restarting without losing players
+
+```js
+import { createGameServer, Lobby, saveHandover, takeHandover } from 'twinwire/server';
+// starting
+const saved = await takeHandover('./players.json');          // null the first time; the file is removed
+if (saved) {
+  server.restore(saved.sessions, (session, data) => { session.data = data; });
+  lobby.restore(saved.lobby, {                               // with a Lobby
+    room: (room, data) => { room.data = loadWorld(data); },
+    member: (member, data) => { member.data = data; },
+  });
+}
+await server.listen();
+// stopping
+process.once('SIGTERM', async () => {
+  const sessions = server.suspend(session => session.data);  // both in the same tick: sessions and world match
+  const rooms = lobby.suspend({ room: room => saveWorld(room.data), member: member => member.data });
+  await saveHandover('./players.json', { sessions, lobby: rooms });
+  await server.close(); process.exit(0);
+});
+```
+
+Players keep their session, seat, room and host, and reliable events in flight arrive once. It works for stops you
+choose: a crash or `kill -9` saves nothing. Save what your handlers need to carry on, such as the last input applied
+(`InputInbox.applied`), and put times into your own messages with `server.clientTime(t)`. The file holds hashes of the
+resume tokens, never the tokens. `EventServer` has the same pair; the Worker host has none.
 
 ## GameSession
 

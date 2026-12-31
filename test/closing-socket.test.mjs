@@ -40,3 +40,13 @@ for(const mode of ['closing','silent-open']) test('a stalled '+mode+' socket can
    assert.deepEqual(states,[7,8]);assert.equal(echoes.length,1);
  }finally{client.close();for(const socket of sockets)socket.terminate();await server.close();}
 });
+test('a socket that reports a failure but never closes is still retried (Node 22.23, connection refused)', async () => {
+  const made = [], client = new GameClient({ url: 'ws://127.0.0.1:1/connect', room: 'closing', rtc: false, reconnectBaseMs: 10, reconnectMaxMs: 20,
+    websocket: () => { const ws = { readyState: 0, send() {}, close() {} }; made.push(ws); setTimeout(() => ws.onerror?.(), 1); return ws; } });
+  try {
+    client.connect(); await until(() => made.length >= 4, 1000); assert.equal(client.status, 'connecting');
+    // one that does close is retried once, not twice
+    const before = made.length, ws = made.at(-1); ws.onerror(); ws.readyState = 3; ws.onclose({ code: 1006, reason: '' });
+    await until(() => made.length > before); assert.equal(made.length, before + 1);
+  } finally { client.close(); }
+});

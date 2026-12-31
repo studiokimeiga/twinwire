@@ -88,8 +88,10 @@ expose counts). Beyond that, watch:
 - resume failures, and how many players fall back to the WebSocket;
 - total network transfer, and what your provider bills.
 
-Sessions live in memory. A restart or deploy loses them, so every player starts a new session: make sure your game
-can send a full state to a fresh client, and that actions are idempotent across restarts.
+Sessions live in memory. A deploy can [hand them to the next process](/reference/api/server#restarting-without-losing-players);
+give the old process time to stop (`TimeoutStopSec` in systemd, `stop_grace_period` in Compose) and keep the file on a
+disk both can reach. A crash loses them and every player starts a new session: make sure your game can send a full
+state to a fresh client, and that actions are idempotent across restarts.
 
 ## The $5 server
 
