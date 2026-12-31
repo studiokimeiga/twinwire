@@ -1,0 +1,20 @@
+{
+  "name": "create-twinwire",
+  "version": "1.0.0",
+  "description": "Start a multiplayer browser game with Twinwire: npm create twinwire my-game",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/studiokimeiga/twinwire.git",
+    "directory": "create-twinwire"
+  },
+  "homepage": "https://studiokimeiga.github.io/twinwire/",
+  "bin": "index.mjs",
+  "files": ["index.mjs", "template"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "prepack": "node build.mjs",
+    "test": "node test.mjs"
+  }
+}
